@@ -243,6 +243,17 @@ class DatasetValidationHandler:
     @staticmethod
     def _read_artifact(payload: bytes, context: ValidationContext) -> pd.DataFrame:
         try:
+            parquet = pq.ParquetFile(pa.BufferReader(payload))
+            metadata = parquet.metadata
+            if metadata.num_rows != context.artifact_row_count or metadata.num_columns != context.artifact_column_count:
+                raise JobExecutionError("normalized_schema_mismatch", retryable=False)
+            expanded = sum(
+                metadata.row_group(group).column(column).total_uncompressed_size
+                for group in range(metadata.num_row_groups)
+                for column in range(metadata.num_columns)
+            )
+            if expanded > 64 * 1024 * 1024:
+                raise JobExecutionError("normalized_artifact_limit", retryable=False)
             table = pq.read_table(pa.BufferReader(payload), page_checksum_verification=True)
         except (ArrowException, OSError, ValueError) as exc:
             raise JobExecutionError("invalid_normalized_parquet", retryable=False) from exc
@@ -262,7 +273,6 @@ class DatasetValidationHandler:
 
     @classmethod
     def _assess_mapping(cls, dataframe: pd.DataFrame, mapping: SchemaMappingVersion) -> DatasetAssessment:
-        canonical: dict[str, pd.Series[Any]] = {}
         mapping_issues: list[ValidationIssue] = []
         for field in mapping.fields:
             values = dataframe[field.normalized_column].astype("string").str.strip()
@@ -304,9 +314,8 @@ class DatasetValidationHandler:
                         affected_capabilities=affected,
                     )
                 )
-            canonical[field.concept.value] = cls._canonical_values(values, field.target_type)
 
-        assessment = assess_dataset(pd.DataFrame(canonical))
+        assessment = assess_dataset(replay_confirmed_mapping(dataframe, mapping))
         issues = tuple(mapping_issues) + assessment.issues
         capabilities = tuple(
             CapabilityAssessment(
@@ -353,3 +362,22 @@ class DatasetValidationHandler:
     def _masked_examples(values: pd.Series[Any]) -> tuple[str, ...]:
         unique = sorted({str(value) for value in values.dropna().tolist()})[:3]
         return tuple(f"sha256:{hashlib.sha256(value.encode('utf-8')).hexdigest()[:16]}" for value in unique)
+
+
+def read_normalized_frame(payload: bytes, context: ValidationContext) -> pd.DataFrame:
+    """Replay the validator's physical lineage checks for analytical consumers."""
+    return DatasetValidationHandler._read_artifact(payload, context)
+
+
+def replay_confirmed_mapping(dataframe: pd.DataFrame, mapping: SchemaMappingVersion) -> pd.DataFrame:
+    """Produce governed columns with the validator's exact lexical/boolean rules.
+
+    No default values, inferred columns or imputation are introduced. Numeric and
+    temporal lexical values remain lexical, as during the original assessment.
+    """
+    canonical: dict[str, pd.Series[Any]] = {}
+    for field in mapping.fields:
+        values = dataframe[field.normalized_column].astype("string").str.strip()
+        values = values.mask(values.eq(""), pd.NA)
+        canonical[field.concept.value] = DatasetValidationHandler._canonical_values(values, field.target_type)
+    return pd.DataFrame(canonical)

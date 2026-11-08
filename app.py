@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import time
+from hashlib import sha256
 from pathlib import Path
 
 import pandas as pd
@@ -20,6 +21,7 @@ from pulseiq.analytics import (
 )
 from pulseiq.anomaly import RULE_DEFINITIONS, RULESET_VERSION, anomaly_summary, detect_anomalies, rule_coverage
 from pulseiq.assistant import answer_question
+from pulseiq.brand import BRAND_ICON
 from pulseiq.data import load_demo_data
 from pulseiq.datasets import DatasetCapability, IssueSeverity, assess_dataset
 from pulseiq.exports import safe_csv_bytes
@@ -27,10 +29,14 @@ from pulseiq.ingestion import (
     DEFAULT_UPLOAD_POLICY,
     UploadRejected,
     ingest_csv,
+    ingest_xlsx,
     suggest_semantic_mappings,
+    workbook_sheet_names,
 )
+from pulseiq.investigation_ui import render_investigation_intake, render_investigations
 from pulseiq.model import ModelBundle, ModelEligibilityError, assess_model_eligibility, score_customer, train_models
 from pulseiq.modeling import EligibilityStatus
+from pulseiq.portfolio_explorer import render_portfolio_explorer
 from pulseiq.portfolio_metrics import (
     MetricId,
     MetricStatus,
@@ -63,7 +69,7 @@ from pulseiq.ui_models import JobProgress, JobState
 
 st.set_page_config(
     page_title="PulseIQ Africa",
-    page_icon="PIQ",
+    page_icon=BRAND_ICON,
     layout="wide",
     initial_sidebar_state="auto",
 )
@@ -77,6 +83,7 @@ NAV_OPTIONS = (
     "Dashboard",
     "Prediction",
     "Anomaly Detection",
+    "Investigations",
     "Report",
     "Insight Assistant",
     "About Project",
@@ -87,6 +94,7 @@ NAV_LABELS = {
     "Dashboard": "Portfolio",
     "Prediction": "Model exploration",
     "Anomaly Detection": "Risk review",
+    "Investigations": "Investigations",
     "Report": "Reports",
     "Insight Assistant": "Assistant",
     "About Project": "About",
@@ -108,6 +116,7 @@ def init_state() -> None:
     st.session_state.setdefault("activity_jobs", {})
     st.session_state.setdefault("model_job_progress", None)
     st.session_state.setdefault("report_job_progress", None)
+    st.session_state.setdefault("investigations", ())
 
 
 def set_demo_data() -> None:
@@ -118,6 +127,43 @@ def set_demo_data() -> None:
     st.session_state.ingestion_metadata = None
     st.session_state.header_mappings = ()
     st.session_state.model_bundle = None
+
+
+def clear_workspace() -> None:
+    """Drop session-owned data and widget references, preserving appearance only."""
+
+    theme = st.session_state.get("theme_mode", "System")
+    for key in list(st.session_state):
+        del st.session_state[key]
+    st.session_state.theme_mode = theme
+    st.session_state.workspace_page = "Home"
+
+
+def render_temporary_workspace() -> None:
+    st.sidebar.caption("Temporary session · no account required")
+    with st.sidebar.expander("Temporary workspace", expanded=False):
+        st.caption("No account needed. Your analysis is not saved to a database.")
+        st.write(
+            "Files and results are processed in this app server's session memory. "
+            "Download what you need before leaving. A disconnected session may remain in memory "
+            "briefly; refreshing or closing the tab is not a secure deletion guarantee."
+        )
+        data = get_data()
+        if data is not None:
+            st.download_button(
+                "Download current dataset",
+                safe_csv_bytes(data, privacy_policy=DEMO_PRIVACY_POLICY),
+                file_name="pulseiq-workspace.csv",
+                mime="text/csv",
+                width="stretch",
+            )
+            st.caption("Dataset exports apply privacy filtering and spreadsheet safety escaping.")
+        st.button("Clear workspace", on_click=clear_workspace, width="stretch")
+        st.caption(
+            "Clear removes this session's working data and resets its controls. "
+            "It does not erase copies already downloaded."
+        )
+        st.caption("Connected storage and saved workspaces are planned as optional features.")
 
 
 def get_data() -> pd.DataFrame | None:
@@ -221,6 +267,7 @@ def sidebar_nav() -> str:
     if st.sidebar.button("Load demo dataset", width="stretch", on_click=set_demo_data):
         st.sidebar.success("Demo dataset loaded.")
     st.sidebar.caption(st.session_state.get("data_source", "No dataset loaded"))
+    render_temporary_workspace()
     return page
 
 
@@ -267,6 +314,11 @@ def page_home() -> None:
         "A governed portfolio workspace for analysts, risk reviewers, and data stewards—built around evidence, "
         "not black-box conclusions.",
     )
+    st.info(
+        "Start without an account or database. Explore your data and interactive charts, then download your "
+        "results. This workspace uses temporary server memory; use Clear workspace when you finish. "
+        "Optional connected storage for keeping work will come later."
+    )
     data = get_data()
     assessment = assess_dataset(data) if data is not None else None
     render_trust_ribbon(
@@ -280,8 +332,8 @@ def page_home() -> None:
         with c1:
             st.header("Start with traceable evidence")
             st.write(
-                "Upload a bounded CSV and review its meaning and quality before PulseIQ enables portfolio, "
-                "risk, model, or report workflows."
+                "Upload a bounded CSV or Excel worksheet and review its meaning and quality before PulseIQ enables "
+                "portfolio, risk, model, or report workflows."
             )
             a, b = st.columns(2)
             if a.button("Try demo dataset", type="primary", width="stretch"):
@@ -305,8 +357,8 @@ def page_home() -> None:
         with landing_c:
             value_card("Governed", "The prototype never makes a final lending decision or hides uncertainty.")
         st.caption(
-            "Prototype workspace · demo data only · production identity, tenancy, and worker controls are required "
-            "before real customer data."
+            "Prototype workspace · demo or de-identified data only · hosted data-handling controls still need "
+            "verification before real customer data."
         )
         return
 
@@ -376,7 +428,7 @@ def page_home() -> None:
 def page_upload() -> None:
     st.title("Upload Data")
     st.caption(
-        "Bring one bounded CSV into a traceable evidence workflow. PulseIQ separates source validation, "
+        "Bring a CSV or Excel worksheet into a traceable evidence workflow. PulseIQ separates source validation, "
         "business meaning, and fitness for use."
     )
 
@@ -385,29 +437,68 @@ def page_upload() -> None:
         c1, c2 = st.columns([0.62, 0.38])
         with c1:
             safe_data_confirmation = st.checkbox(
-                "I confirm this CSV is synthetic or de-identified",
+                "I confirm this file is synthetic or de-identified",
                 help="The prototype must not receive real customer personal data.",
             )
-            uploaded = st.file_uploader("Upload CSV", type=["csv"], disabled=not safe_data_confirmation)
+            uploaded = st.file_uploader(
+                "Upload CSV or Excel", type=["csv", "xlsx"], disabled=not safe_data_confirmation, key="workspace_upload"
+            )
             if not safe_data_confirmation:
                 st.info("Upload is disabled until the prototype data-safety confirmation is selected.")
             if uploaded is not None:
                 intake_skeleton = st.empty()
                 try:
-                    render_skeleton("Validating uploaded CSV", target=intake_skeleton)
-                    ingested = ingest_csv(
-                        uploaded.getvalue(),
-                        filename=uploaded.name,
-                        privacy_policy=DEMO_PRIVACY_POLICY,
-                    )
+                    render_skeleton("Validating uploaded source", target=intake_skeleton)
+                    payload = uploaded.getvalue()
                     current_metadata = st.session_state.get("ingestion_metadata")
-                    current_sha = current_metadata.sha256 if current_metadata is not None else None
-                    if ingested.metadata.sha256 != current_sha:
+                    worksheet = None
+                    if uploaded.name.lower().endswith(".xlsx"):
+                        workbook_hash = sha256(payload).hexdigest()
+                        choice_cache = st.session_state.get("workbook_sheet_choices")
+                        if choice_cache is None or choice_cache[0] != workbook_hash:
+                            choices = workbook_sheet_names(payload, filename=uploaded.name)
+                            st.session_state.workbook_sheet_choices = (workbook_hash, choices)
+                        else:
+                            choices = choice_cache[1]
+                        worksheet = st.selectbox(
+                            "Worksheet to use",
+                            choices,
+                            index=None,
+                            placeholder="Choose a worksheet",
+                            key=f"worksheet_{workbook_hash}",
+                        )
+                        st.caption(
+                            "One flat table starting at A1. Values only; formulas, merged cells and external links "
+                            "are unsupported. All rows are included; display filters and formatting are ignored. "
+                            "Store identifiers as text to preserve leading zeroes."
+                        )
+                    if uploaded.name.lower().endswith(".xlsx") and worksheet is None:
+                        ingested = None
+                        st.info(
+                            "Select a worksheet to validate and load. Your existing dataset stays active until then."
+                        )
+                    elif current_metadata is not None and (current_metadata.sha256, current_metadata.worksheet) == (
+                        sha256(payload).hexdigest(),
+                        worksheet,
+                    ):
+                        ingested = None
+                    elif worksheet is not None:
+                        ingested = ingest_xlsx(
+                            payload,
+                            filename=uploaded.name,
+                            worksheet=worksheet,
+                            privacy_policy=DEMO_PRIVACY_POLICY,
+                        )
+                    else:
+                        ingested = ingest_csv(payload, filename=uploaded.name, privacy_policy=DEMO_PRIVACY_POLICY)
+                    if ingested is not None:
                         intake_job = JobProgress("data-intake", "Validate and load source", 100, JobState.SUCCEEDED)
                         st.session_state.intake_job_progress = intake_job
                         _set_job(intake_job)
                         st.session_state.data = ingested.dataframe
-                        st.session_state.data_source = ingested.metadata.filename
+                        st.session_state.data_source = ingested.metadata.filename + (
+                            f" · {ingested.metadata.worksheet}" if ingested.metadata.worksheet else ""
+                        )
                         st.session_state.data_currency = None
                         st.session_state.dataset_currency_choice = "Not confirmed"
                         st.session_state.ingestion_metadata = ingested.metadata
@@ -417,6 +508,8 @@ def page_upload() -> None:
                 except UploadRejected as exc:  # pragma: no cover - Streamlit upload interaction
                     st.error(f"Upload blocked [{exc.code.value}]: {exc.user_message}")
                     st.info(exc.recovery)
+                    if get_data() is not None:
+                        st.warning("The previous dataset remains active. The rejected source has not replaced it.")
                 finally:
                     intake_skeleton.empty()
             if st.button("Use sample business data", type="primary", on_click=set_demo_data):
@@ -426,7 +519,7 @@ def page_upload() -> None:
                 st.success("Demo dataset loaded.")
         with c2:
             st.markdown("**What PulseIQ checks first**")
-            st.write("File bounds, encoding, delimiter, duplicate headers, row shape, and unsafe content.")
+            st.write("File bounds, workbook structure, duplicate headers, row shape, privacy and unsafe content.")
             st.caption(
                 f"Prototype limit · {DEFAULT_UPLOAD_POLICY.max_bytes // (1024 * 1024)} MB · "
                 f"{DEFAULT_UPLOAD_POLICY.max_rows:,} rows · {DEFAULT_UPLOAD_POLICY.max_columns:,} columns"
@@ -438,7 +531,7 @@ def page_upload() -> None:
             "Evidence intake",
             "No source is active",
             (
-                ("Upload source", "Choose a bounded CSV or the synthetic demo.", "is-current"),
+                ("Upload source", "Choose a bounded CSV, Excel worksheet or the synthetic demo.", "is-current"),
                 ("Confirm meaning", "Map concepts, units, period, and currency.", "is-pending"),
                 ("Review quality", "Inspect blockers, warnings, and recovery.", "is-pending"),
                 ("Use evidence", "Downstream work stays unavailable until ready.", "is-pending"),
@@ -454,10 +547,12 @@ def page_upload() -> None:
     header_mappings = st.session_state.get("header_mappings", ())
     if metadata is not None:
         delimiter_name = "tab" if metadata.delimiter == "\t" else repr(metadata.delimiter)
-        st.info(
-            f"Detected {metadata.encoding} encoding and {delimiter_name} delimiter · "
-            f"{metadata.size_bytes:,} bytes · source SHA-256 {metadata.sha256[:12]}…"
+        format_description = (
+            f"Excel worksheet {metadata.worksheet}"
+            if metadata.source_format == "xlsx"
+            else f"Detected {metadata.encoding} encoding and {delimiter_name} delimiter"
         )
+        st.info(f"{format_description} · {metadata.size_bytes:,} bytes · source SHA-256 {metadata.sha256[:12]}…")
 
     assessment = assess_dataset(data)
     warning_count = sum(issue.severity is IssueSeverity.WARN for issue in assessment.issues)
@@ -718,6 +813,11 @@ def page_dashboard() -> None:
         st.markdown("**Evidence-led observations**")
         for insight in build_metric_insights(metrics):
             st.write(f"- {insight}")
+
+    if transaction_metric.status is MetricStatus.AVAILABLE and transaction_metric.currency:
+        render_portfolio_explorer(
+            portfolio, currency=transaction_metric.currency, source_reference=transaction_metric.source_reference
+        )
 
     portfolio_identifier = "transaction_id" if "transaction_id" in portfolio.columns else "customer_id"
     st.subheader("Inspect portfolio evidence")
@@ -1163,6 +1263,12 @@ def page_anomaly() -> None:
         file_name="pulseiq_filtered_review_queue.csv",
         mime="text/csv",
     )
+    render_investigation_intake(
+        data,
+        anomalies,
+        source=st.session_state.get("data_source", "Active dataset"),
+        ruleset=RULESET_VERSION,
+    )
 
 
 def page_report() -> None:
@@ -1205,6 +1311,12 @@ def page_report() -> None:
             "evaluated on a separate holdout; its output is uncalibrated and requires human review."
         )
 
+    include_investigations = st.checkbox(
+        "Include investigations and recorded outcomes",
+        value=bool(st.session_state.get("investigations", ())),
+        help="Includes captured snapshots from their own source versions, separately from this portfolio summary.",
+    )
+    report_investigations = st.session_state.get("investigations", ()) if include_investigations else ()
     start = time.perf_counter()
     report_skeleton = st.empty()
     render_skeleton("Preparing report evidence", target=report_skeleton)
@@ -1219,8 +1331,9 @@ def page_report() -> None:
             model_run_id=bundle.provenance.run_id if bundle else None,
             model_split_strategy=bundle.provenance.split_strategy if bundle else None,
             model_probability_status=bundle.provenance.probability_status if bundle else None,
+            investigations=report_investigations,
         )
-        html = build_report_html(metrics, insights, anomalies)
+        html = build_report_html(metrics, insights, anomalies, investigations=report_investigations)
     finally:
         report_skeleton.empty()
     elapsed = time.perf_counter() - start
@@ -1490,6 +1603,7 @@ def main() -> None:
         "Dashboard": page_dashboard,
         "Prediction": page_prediction,
         "Anomaly Detection": page_anomaly,
+        "Investigations": lambda: render_investigations(get_data()),
         "Report": page_report,
         "Insight Assistant": page_assistant,
         "About Project": page_about,

@@ -2,6 +2,8 @@
 
 PulseIQ Africa is a stabilized Streamlit decision-intelligence prototype for exploring portfolio CSVs. It provides governed data-quality results, transaction/customer/outcome metrics, transparent suspicious-activity rules, demonstration model comparison, a deterministic assistant, and accessible HTML/PDF reports.
 
+The default is an anonymous temporary workspace: no account or database is required. Working data is processed in server session memory. Download results before leaving, or use **Clear workspace** to reset data, models, investigations and controls. Closing a tab is not an immediate secure-erasure guarantee. Optional retained/shared workspaces are a separate development track.
+
 > Demonstration only. PulseIQ is not production lending infrastructure and must not be used as the sole basis for a credit or other significant decision.
 
 ## Current product boundary
@@ -9,11 +11,12 @@ PulseIQ Africa is a stabilized Streamlit decision-intelligence prototype for exp
 The prototype validates this controlled flow:
 
 ```text
-CSV or synthetic demo data
+CSV, a selected Excel worksheet, or synthetic demo data
   -> bounded UTF-8 CSV validation and traceable normalized headers
   -> capability-specific validation and six quality dimensions
   -> governed metrics with unavailable states and provenance
   -> versioned prototype rules
+  -> optional investigation snapshots, responsible-person labels and action history
   -> guarded model exploration
   -> evidence-linked assistant and HTML/PDF report
 ```
@@ -26,7 +29,10 @@ The Streamlit prototype does not connect authentication, tenancy, persistence, h
 - **Capability guards:** transaction, customer, outcome, rule, and model paths stop when required inputs are absent or wholly invalid.
 - **Governed metrics:** every value carries status, unit/currency, period, quality, definition version, dataset hash, and recovery guidance. Transaction value is not labelled revenue; row outcome share is not labelled repayment rate.
 - **Bounded, privacy-gated ingestion:** uploads are limited to 10 MB, 100,000 rows, and 200 columns; encoding, delimiter, extension, binary content, parsing, empty headers, normalized-header collisions, restricted identifier columns, and high-confidence contact/account patterns receive safe error codes and recovery guidance. Demo exports drop restricted identifier columns and redact detected values.
+- **Excel worksheets:** upload a standard values-only `.xlsx` and explicitly choose one visible worksheet. Original workbook hash and selected sheet remain traceable; text identifiers retain leading zeroes. Shared header/privacy/quality checks feed existing charts and reports. Formulas, merged cells, Excel errors, macros and external links are unsupported, with recovery guidance. Package expansion and physical cell bounds are checked before the read-only parser runs. Rejected replacements preserve the active dataset. See the [workbook contract](docs/planning/workbook_intake_contract.md) for supported transformations, limits and verification boundaries.
 - **Transparent rules:** `prototype-risk-rules/2.0.0` records triggered, clear, or `not_evaluated` status per rule and row; missing evidence is never median-imputed into a clear rule result.
+- **Temporary investigations:** open an investigation from a flagged source row, capture privacy-filtered evidence with source/rule references, record a responsible-person label and optional due date, resolve with a reason/disposition, and reopen with a reason. Download the complete JSON history before clearing/leaving. Up to 100 cases per session; assignments do not notify people, names are unverified, and checksums are not a signed audit trail. Changing the active dataset preserves the original snapshot and displays a mismatch warning. Resolution does not change data or clear a risk flag.
+- **Follow-up outcomes:** link an observation to a recorded action, match exactly one transaction ID, confirm a shared canonical `defaulted` flag definition and source observation date, and declare the minimum follow-up window. Missing/duplicate matches, invalid flags and unelapsed windows are unavailable. Interactive chart and exact-value table show original versus observed flags without claiming causal impact. Unchanged content can be explicitly attested as a fresh observation; checksums do not independently establish freshness. Limits: 100 observations per temporary workspace and 64 KiB per evidence snapshot. Standalone investigation HTML and optional portfolio HTML/PDF appendices include original evidence, actions, observations and lineage. JSON history format is `pulseiq-temporary-investigations/2`.
 - **Model exploration:** a governed eligibility seam requires explicit allowlisted outcomes, sufficient rows/classes, bounded missingness/cardinality, and complete feature mappings. Candidates are selected on validation data and reported on a separate holdout; scores are visibly unapproved and uncalibrated.
 - **Reporting and assistant:** both consume the same governed metric snapshot. Semantic HTML is the primary accessible report; PDF is secondary.
 - **Production identity seam:** provider-neutral contracts define authoritative server sessions, current-membership RBAC, MFA, audited role/revocation administration, and secure one-time workspace invitations. OIDC authorization-code orchestration now uses one-time state/nonce, PKCE S256, replay consumption, exact issuer/audience/nonce/time/MFA checks, pre-provisioned subject mapping, atomic session/event creation, and signed `__Host-` secure cookies with CSRF/exact-origin enforcement and key rotation. PostgreSQL/RLS persistence exists locally; the cryptographic provider/token-exchange adapter, API composition, deployed database, and Streamlit integration remain open.
@@ -58,6 +64,14 @@ uv run streamlit run app.py
 
 The app opens at `http://localhost:8501`. The built-in synthetic dataset has an explicitly confirmed `NGN` currency. Uploaded datasets begin with currency unconfirmed, so financial metrics remain unavailable until the user confirms it.
 
+The separate optional saved-workspace host now has explicit configuration,
+sign-in/workspace/review composition and managed database, Redis and object-read
+connections. It does not make the temporary app require an account, and it does
+not transfer temporary data on sign-in. See the [saved-host runbook](docs/planning/saved_host_runbook.md)
+for configuration and the separate `python -m pulseiq.saved_cli check-config` /
+`serve` commands. Live provider/infrastructure setup and the complete saved upload,
+report history and recurring-source journey still require work.
+
 Run the complete local verification cycle:
 
 ```powershell
@@ -65,6 +79,7 @@ uv lock --check
 uv run ruff check app.py src scripts tests
 uv run ruff format --check app.py src scripts tests
 uv run mypy
+node scripts/check_case_client.mjs
 uv run pytest -q
 uv run python scripts/smoke_check.py
 ```
@@ -90,6 +105,8 @@ Headers are normalized to snake case only after bounded parsing and collision ch
 Uploads still need a persistent confirmation workflow for units, periods, business keys, amount direction, time semantics, and reusable mapping versions. Do not treat suggestions or header normalization as authoritative semantic mapping.
 
 ## Deployment boundary
+
+An authenticated quality-review ASGI route factory now exists in `src/pulseiq/quality_api.py`, with request-scoped PostgreSQL composition, signed pagination, CSRF protection, rate limits and safe errors. It is tested alongside the domain services but is not mounted in the Streamlit demo. A production host must supply managed login/CSRF bootstrap, validated configuration, least-privilege pools and shared rate storage. The user-facing review screen and complete upload-to-activation workflow remain open; see [`docs/planning/quality_review_contract.md`](docs/planning/quality_review_contract.md).
 
 The prototype can be deployed to Streamlit-compatible hosting with `app.py` as the entrypoint and `requirements.txt` as the compatibility dependency file. Use synthetic data only. Production deployment is intentionally blocked on the identity, tenant isolation, storage, audit, privacy, job, accessibility, security, and governance controls in the planning pack.
 

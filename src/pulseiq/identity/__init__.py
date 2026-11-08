@@ -96,6 +96,7 @@ __all__ = [
     "OidcVerifiedIdentity",
     "Permission",
     "PostgresIdentityRepository",
+    "PostgresOidcLoginRepository",
     "RequestIntegrityError",
     "ResourceScope",
     "RevokeMembership",
@@ -108,3 +109,5 @@ __all__ = [
     "SessionStatus",
     "WorkspaceInvitation",
 ]
+
+from .oidc_postgres import PostgresOidcLoginRepository

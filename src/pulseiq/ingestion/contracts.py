@@ -23,6 +23,10 @@ class UploadErrorCode(StrEnum):
     EMPTY_HEADER = "empty_header"
     HEADER_COLLISION = "header_collision"
     RESTRICTED_DATA = "restricted_data"
+    INVALID_WORKBOOK = "invalid_workbook"
+    WORKBOOK_LIMIT = "workbook_limit"
+    UNSUPPORTED_WORKBOOK_CONTENT = "unsupported_workbook_content"
+    INVALID_WORKSHEET = "invalid_worksheet"
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,8 @@ class IngestionMetadata:
     delimiter: str
     rows: int
     columns: int
+    source_format: str = "csv"
+    worksheet: str | None = None
 
 
 @dataclass(frozen=True)

@@ -1,18 +1,22 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
 import os
+import re
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
+from uuid import UUID
 
 import psycopg
 import pytest
 from psycopg import Connection
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg_pool import ConnectionPool
 from redis import Redis
 
@@ -27,6 +31,7 @@ from pulseiq.datasets import (
     DatasetUploadService,
     DatasetValidationHandler,
     EffectiveQualityStatus,
+    EvidenceScope,
     GetEffectiveValidationQuality,
     InMemoryQuarantineUploadSigner,
     NormalizedArtifactField,
@@ -38,14 +43,18 @@ from pulseiq.datasets import (
     PostgresNormalizedArtifactRepository,
     PostgresQualityWarningOverrideRepository,
     PostgresSchemaMappingRepository,
+    PostgresValidationEvidenceRepository,
     QualityWarningOverrideError,
     QualityWarningOverrideService,
     SchemaMappingService,
     TargetType,
     TimeSemantics,
     UnitSemantics,
+    ValidationEvidenceError,
+    ValidationEvidenceService,
     ValidationQualityQueryService,
 )
+from pulseiq.http_security import HttpSecurityPolicy
 from pulseiq.identity import (
     AcceptWorkspaceInvitation,
     AuthenticatedActor,
@@ -63,6 +72,7 @@ from pulseiq.identity import (
     Role,
     SessionAdministrationService,
 )
+from pulseiq.identity.web import BrowserSessionCodec, BrowserSessionKey, BrowserSessionPolicy
 from pulseiq.ingestion import GovernedConcept, normalize_csv_to_parquet
 from pulseiq.jobs import (
     CeleryMessagePublisher,
@@ -71,6 +81,8 @@ from pulseiq.jobs import (
     PostgresOutboxRepository,
     create_celery_app,
 )
+from pulseiq.quality_api import EvidenceCursorCodec, create_quality_application, postgres_quality_services
+from pulseiq.rate_limit import InMemoryRateLimitStore, RateLimitService
 
 ADMIN_DSN = os.environ.get("PULSEIQ_TEST_DATABASE_URL")
 REDIS_URL = os.environ.get("PULSEIQ_TEST_REDIS_URL")
@@ -128,20 +140,61 @@ REQUEST_QUARANTINE_RESERVED = "55555555-7777-4777-8777-555555555555"
 REQUEST_QUARANTINED = "66666666-7777-4777-8777-666666666666"
 
 
+def _disposable_database_url(dsn: str) -> str:
+    """Refuse destructive schema/role tests outside an explicit local test DB."""
+    parameters = conninfo_to_dict(dsn)
+    host = parameters.get("host", "")
+    if (
+        host not in {"localhost", "127.0.0.1", "::1"}
+        or parameters.get("hostaddr", host) not in {"localhost", "127.0.0.1", "::1"}
+        or not re.fullmatch(r"pulseiq_test(?:_[a-z0-9_]+)?", parameters.get("dbname", ""))
+        or "service" in parameters
+    ):
+        raise ValueError("Destructive integration tests require a local pulseiq_test database.")
+    # An inherited PGHOSTADDR must not redirect an otherwise local-looking DSN.
+    return make_conninfo(dsn, hostaddr="::1" if host == "::1" else "127.0.0.1", connect_timeout=5)
+
+
+@pytest.mark.parametrize(
+    "dsn",
+    [
+        "postgresql://postgres@db.example/pulseiq_test",
+        "postgresql://postgres@localhost/postgres",
+        "dbname=pulseiq_test",
+        "host=localhost hostaddr=192.0.2.1 dbname=pulseiq_test",
+        "host=localhost dbname=pulseiq_test service=production",
+        "host=localhost,db.example dbname=pulseiq_test",
+    ],
+)
+def test_destructive_database_guard_rejects_unsafe_targets(dsn: str) -> None:
+    with pytest.raises(ValueError, match="local pulseiq_test"):
+        _disposable_database_url(dsn)
+
+
+def test_destructive_database_guard_pins_loopback_and_explicit_database() -> None:
+    target = conninfo_to_dict(_disposable_database_url("postgresql://postgres@localhost:55439/pulseiq_test"))
+    assert target["hostaddr"] == "127.0.0.1"
+    assert target["dbname"] == "pulseiq_test"
+    assert target["port"] == "55439"
+
+
 @pytest.fixture
 def migrated_database() -> Iterator[str]:
     if ADMIN_DSN is None:
         pytest.skip("Set PULSEIQ_TEST_DATABASE_URL to run PostgreSQL integration tests.")
 
+    admin_dsn = _disposable_database_url(ADMIN_DSN)
     migrations = tuple(path.read_text(encoding="utf-8") for path in sorted(MIGRATIONS_PATH.glob("*.sql")))
-    with psycopg.connect(ADMIN_DSN, autocommit=True) as connection:
+    with psycopg.connect(admin_dsn, autocommit=True) as connection:
         connection.execute("DROP SCHEMA IF EXISTS pulseiq CASCADE")
         connection.execute("DROP ROLE IF EXISTS pulseiq_app")
         connection.execute("DROP ROLE IF EXISTS pulseiq_worker")
+        connection.execute("DROP ROLE IF EXISTS pulseiq_auth")
         connection.execute("CREATE ROLE pulseiq_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS")
         connection.execute(
             "CREATE ROLE pulseiq_worker NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS"
         )
+        connection.execute("CREATE ROLE pulseiq_auth NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS")
         for migration in migrations:
             connection.execute(migration)
         connection.execute(
@@ -214,12 +267,13 @@ def migrated_database() -> Iterator[str]:
             (INVITATION_A, ORG_A, WORKSPACE_A, ACTOR_A, INVITATION_B, ORG_B, WORKSPACE_B, ACTOR_B),
         )
 
-    yield ADMIN_DSN
+    yield admin_dsn
 
-    with psycopg.connect(ADMIN_DSN, autocommit=True) as connection:
+    with psycopg.connect(admin_dsn, autocommit=True) as connection:
         connection.execute("DROP SCHEMA IF EXISTS pulseiq CASCADE")
         connection.execute("DROP ROLE IF EXISTS pulseiq_app")
         connection.execute("DROP ROLE IF EXISTS pulseiq_worker")
+        connection.execute("DROP ROLE IF EXISTS pulseiq_auth")
 
 
 def _set_application_context(
@@ -238,6 +292,225 @@ def _set_application_context(
 def _configure_application_role(connection: Connection[tuple[object, ...]]) -> None:
     connection.execute("SET ROLE pulseiq_app")
     connection.commit()
+
+
+def test_postgres_workspace_directory_discovers_only_own_memberships_without_portfolio_access(
+    migrated_database: str,
+) -> None:
+    from pulseiq.workspaces import WorkspaceDirectoryService
+    from pulseiq.workspaces_postgres import PostgresValidationRunDirectory, PostgresWorkspaceDirectory
+
+    now = datetime.now(UTC)
+    additional = "ffffffff-4444-4444-8444-444444444444"
+    with psycopg.connect(migrated_database, autocommit=True) as admin:
+        admin.execute(
+            "UPDATE pulseiq.organizations SET display_name = 'Business A' WHERE organization_id = %s", (ORG_A,)
+        )
+        admin.execute(
+            "UPDATE pulseiq.organizations SET display_name = 'Business B' WHERE organization_id = %s", (ORG_B,)
+        )
+        admin.execute(
+            "UPDATE pulseiq.workspaces SET display_name = 'Finance A' WHERE workspace_id = %s", (WORKSPACE_A,)
+        )
+        admin.execute(
+            "UPDATE pulseiq.workspaces SET display_name = 'Finance B' WHERE workspace_id = %s", (WORKSPACE_B,)
+        )
+        admin.execute(
+            "INSERT INTO pulseiq.memberships "
+            "(membership_id, actor_id, organization_id, workspace_id, role, status, activated_at) "
+            "VALUES (%s, %s, %s, %s, 'analyst', 'active', clock_timestamp())",
+            (additional, ACTOR_E, ORG_B, WORKSPACE_B),
+        )
+        admin.execute(
+            "INSERT INTO pulseiq.datasets (dataset_id, organization_id, workspace_id, created_by) "
+            "VALUES (%s,%s,%s,%s),(%s,%s,%s,%s)",
+            (DATASET_A, ORG_A, WORKSPACE_A, ACTOR_E, DATASET_B, ORG_B, WORKSPACE_B, ACTOR_B),
+        )
+    actor = AuthenticatedActor(ACTOR_E, SESSION_E, now - timedelta(minutes=1), now + timedelta(minutes=5), ("mfa",))
+    with ConnectionPool(migrated_database, min_size=1, max_size=1, configure=_configure_application_role) as pool:
+        repository = PostgresWorkspaceDirectory(pool, actor_id=ACTOR_E)
+        service = WorkspaceDirectoryService(repository, clock=lambda: now)
+        first = service.list(actor, limit=1)
+        assert [(item.organization_name, item.workspace_name) for item in first.entries] == [
+            ("Business A", "Finance A")
+        ]
+        assert first.next_after == MEMBERSHIP_E
+        second = service.list(actor, after=first.next_after, limit=1)
+        assert [(item.organization_name, item.workspace_name) for item in second.entries] == [
+            ("Business B", "Finance B")
+        ]
+        assert second.next_after is None
+        assert repository.find_active_session(session_id=SESSION_E, actor_id=ACTOR_A, active_at=now) is None
+        with pytest.raises(ValueError):
+            repository.list_workspaces(actor_id=ACTOR_A, after=None, limit=25)
+        # Actor-only discovery cannot see other memberships in the same tenant
+        # and cannot see any portfolio rows, including its own authorized tenants.
+        with repository._transaction() as connection:
+            assert connection.execute("SELECT count(*) FROM pulseiq.memberships").fetchone() == (2,)
+            assert connection.execute("SELECT count(*) FROM pulseiq.datasets").fetchone() == (0,)
+        other = PostgresWorkspaceDirectory(pool, actor_id=ACTOR_B)
+        assert [
+            item.workspace_name for item in other.list_workspaces(actor_id=ACTOR_B, after=None, limit=25).entries
+        ] == ["Finance B"]
+        empty = PostgresValidationRunDirectory(pool, DatabaseScope(ACTOR_E, ORG_A, WORKSPACE_A)).list_runs(
+            after=None, limit=25
+        )
+        assert empty.workspace_name == "Finance A" and empty.entries == ()
+        with psycopg.connect(migrated_database, autocommit=True) as admin:
+            admin.execute(
+                "UPDATE pulseiq.memberships SET status='revoked', revoked_at=clock_timestamp() WHERE membership_id=%s",
+                (MEMBERSHIP_E,),
+            )
+        assert [item.workspace_name for item in service.list(actor).entries] == ["Finance B"]
+
+
+def test_postgres_oidc_login_is_atomic_one_time_and_separate_from_tenant_role(migrated_database: str) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from urllib.parse import parse_qs
+    from uuid import uuid4
+
+    from pulseiq.identity import (
+        OidcLoginError,
+        OidcLoginService,
+        OidcProviderPolicy,
+        OidcVerifiedIdentity,
+        PostgresOidcLoginRepository,
+    )
+
+    now = datetime.now(UTC).replace(microsecond=0)
+    issuer = "https://identity.example.com/tenant"
+    origin = "https://app.pulseiq.africa"
+    policy = OidcProviderPolicy(
+        issuer,
+        "https://identity.example.com/authorize",
+        "https://identity.example.com/token",
+        "https://identity.example.com/jwks",
+        "pulseiq-pilot",
+        origin + "/auth/callback",
+    )
+    codec = BrowserSessionCodec(
+        BrowserSessionKey("integration", b"s" * 32, b"c" * 32),
+        policy=BrowserSessionPolicy(frozenset({origin})),
+    )
+    with psycopg.connect(migrated_database, autocommit=True) as admin:
+        admin.execute(
+            "INSERT INTO pulseiq.oidc_identity_bindings (issuer, subject, actor_id) VALUES (%s, %s, %s)",
+            (issuer, "provisioned-subject", ACTOR_A),
+        )
+
+    def configure_auth(connection: Connection[tuple[object, ...]]) -> None:
+        connection.execute("SET ROLE pulseiq_auth")
+        connection.commit()
+
+    class Verifier:
+        subject = "provisioned-subject"
+        barrier: Barrier | None = None
+
+        def exchange_and_verify(self, **values: object) -> OidcVerifiedIdentity:
+            if self.barrier is not None:
+                self.barrier.wait(timeout=10)
+            return OidcVerifiedIdentity(
+                issuer,
+                self.subject,
+                ("pulseiq-pilot",),
+                str(values["expected_nonce"]),
+                now - timedelta(minutes=1),
+                now + timedelta(minutes=20),
+                ("pwd", "mfa"),
+            )
+
+    verifier = Verifier()
+    with ConnectionPool(migrated_database, min_size=1, max_size=2, configure=configure_auth) as pool:
+        repository = PostgresOidcLoginRepository(pool)
+        service = OidcLoginService(policy, repository, verifier, codec, clock=lambda: now)
+        start = service.start()
+        state = parse_qs(urlparse(start.authorization_url).query)["state"][0]
+        digest = "sha256:" + hashlib.sha256(state.encode()).hexdigest()
+        assert repository.find_pending(state_digest=digest, active_at=now) is not None
+        assert repository.find_pending(state_digest=digest, active_at=now + timedelta(minutes=11)) is None
+        result = service.complete(state=state, authorization_code="synthetic-code", request_id=str(uuid4()))
+        assert result.actor.actor_id == ACTOR_A
+        assert repository.find_pending(state_digest=digest, active_at=now) is None
+        with pytest.raises(OidcLoginError):
+            service.complete(state=state, authorization_code="synthetic-code", request_id=str(uuid4()))
+
+        # Unknown external identities never self-provision an actor or session.
+        verifier.subject = "unknown-subject"
+        unknown = service.start()
+        unknown_state = parse_qs(urlparse(unknown.authorization_url).query)["state"][0]
+        with pytest.raises(OidcLoginError):
+            service.complete(state=unknown_state, authorization_code="synthetic-code", request_id=str(uuid4()))
+        verifier.subject = "provisioned-subject"
+
+        # Competing callbacks may both verify externally, but only one can commit.
+        concurrent = service.start()
+        concurrent_state = parse_qs(urlparse(concurrent.authorization_url).query)["state"][0]
+        verifier.barrier = Barrier(2)
+
+        def complete() -> str:
+            try:
+                service.complete(state=concurrent_state, authorization_code="synthetic-code", request_id=str(uuid4()))
+                return "committed"
+            except OidcLoginError:
+                return "denied"
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first, second = executor.submit(complete), executor.submit(complete)
+            assert sorted([first.result(timeout=20), second.result(timeout=20)]) == ["committed", "denied"]
+        verifier.barrier = None
+
+        # A failed event insert rolls back transaction consumption and session creation.
+        failing = OidcLoginService(
+            policy,
+            repository,
+            verifier,
+            codec,
+            clock=lambda: now,
+            event_id_factory=lambda: result.authentication_event.event_id,
+        )
+        failed = failing.start()
+        failed_state = parse_qs(urlparse(failed.authorization_url).query)["state"][0]
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            failing.complete(state=failed_state, authorization_code="synthetic-code", request_id=str(uuid4()))
+        failed_digest = "sha256:" + hashlib.sha256(failed_state.encode()).hexdigest()
+        assert repository.find_pending(state_digest=failed_digest, active_at=now) is not None
+        # Auth role cannot inspect portfolio state or provision/reassign identity mappings.
+        with pool.connection() as connection:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                connection.execute("SELECT * FROM pulseiq.dataset_versions")
+            connection.rollback()
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                connection.execute("UPDATE pulseiq.oidc_identity_bindings SET active = false")
+            connection.rollback()
+
+    with psycopg.connect(migrated_database, autocommit=True) as admin:
+        row = admin.execute(
+            "SELECT status, nonce, code_verifier FROM pulseiq.oidc_login_transactions WHERE transaction_id = %s",
+            (start.transaction_id,),
+        ).fetchone()
+        assert row == ("consumed", None, None)
+        assert admin.execute(
+            "SELECT count(*) FROM pulseiq.authentication_events WHERE transaction_id = %s",
+            (concurrent.transaction_id,),
+        ).fetchone() == (1,)
+        assert admin.execute(
+            "SELECT count(*) FROM pulseiq.authentication_events WHERE transaction_id = %s AND outcome = 'failed'",
+            (unknown.transaction_id,),
+        ).fetchone() == (1,)
+        assert admin.execute(
+            "SELECT count(*) FROM pulseiq.sessions WHERE actor_id = %s AND authenticated_at = %s", (ACTOR_A, now)
+        ).fetchone() == (2,)
+        with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
+            admin.execute("UPDATE pulseiq.authentication_events SET reason_code = 'changed'")
+
+    with ConnectionPool(migrated_database, min_size=1, max_size=1, configure=_configure_application_role) as pool:
+        with pool.connection() as connection:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                connection.execute("SELECT * FROM pulseiq.oidc_login_transactions")
+            connection.rollback()
+        identity = PostgresIdentityRepository(pool, DatabaseScope(ACTOR_A, ORG_A, WORKSPACE_A))
+        assert identity.find_active_session(session_id=result.actor.session_id, actor_id=ACTOR_A, active_at=now)
 
 
 def _configure_worker_role(connection: Connection[tuple[object, ...]]) -> None:
@@ -1906,6 +2179,234 @@ def test_postgres_validation_persists_evidence_settles_and_replays_safely(migrat
             )
         assert overlap.value.code == "active_override_exists"
 
+        evidence = ValidationEvidenceService(
+            PostgresValidationEvidenceRepository(pool, scope),
+            AuthorizationService(identity, identity, clock=lambda: now + timedelta(seconds=4)),
+        )
+        from pulseiq.workspaces_postgres import PostgresValidationRunDirectory
+
+        run_directory = PostgresValidationRunDirectory(pool, scope)
+        run_page = run_directory.list_runs(after=None, limit=1)
+        assert len(run_page.entries) == 1 and run_page.entries[0].validation_run_id == validation_job_id
+        assert run_page.entries[0].row_count == artifact.rows
+        assert run_page.next_after is None
+        position = f"{run_page.entries[0].completed_at.isoformat()}|{validation_job_id}"
+        assert run_directory.list_runs(after=position, limit=1).entries == ()
+        evidence_scope = EvidenceScope(ORG_A, WORKSPACE_A, validation_job_id)
+        details = evidence.details(actor, evidence_scope)
+        assert details.dataset_version_id == DATASET_VERSION_UPLOAD
+        assert details.mapping_version_id == mapping_version_id
+        assert details.artifact_sha256 == artifact.parquet_sha256
+        assert details.schema_fingerprint == artifact.schema_fingerprint
+        assert (details.row_count, details.column_count) == (artifact.rows, artifact.columns)
+        assert len(details.dimensions) == len(details.capabilities) == 6
+        assert any(item.blocking_issue_codes for item in details.capabilities)
+        assert evidence.can_acknowledge(actor, evidence_scope)
+        with pytest.raises(ValidationEvidenceError):
+            evidence.details(actor, replace(evidence_scope, validation_run_id=REQUEST_A))
+        first_page = evidence.issues(actor, evidence_scope, limit=2)
+        assert [item.issue_ordinal for item in first_page.items] == [1, 2]
+        assert first_page.next_after == 2
+        second_page = evidence.issues(actor, evidence_scope, after=2, limit=2)
+        assert [item.issue_ordinal for item in second_page.items] == [3, 4]
+        last_page = evidence.issues(actor, evidence_scope, after=4, limit=2)
+        assert [item.issue_ordinal for item in last_page.items] == [5, 6]
+        assert last_page.next_after is None
+        assert first_page.items[0].issue.code == "duplicate_rows"
+        assert first_page.items[0].issue.override_allowed
+        assert all(
+            value.startswith("sha256:")
+            for page in (first_page, second_page, last_page)
+            for item in page.items
+            for value in item.issue.masked_examples
+        )
+        history = evidence.overrides(actor, evidence_scope, issue_ordinal=1)
+        assert history.items == (override_result.override,)
+        assert history.next_after is None
+        assert evidence.overrides(actor, evidence_scope, issue_ordinal=2).items == ()
+        assert (
+            evidence.overrides(actor, evidence_scope, issue_ordinal=1, after=override_result.override.override_id).items
+            == ()
+        )
+
+        # Exercise the actual HTTP -> signed session -> current membership -> RLS path.
+        def api_clock() -> datetime:
+            return now + timedelta(seconds=4)
+
+        origin = "https://app.pulseiq.africa"
+        codec = BrowserSessionCodec(
+            BrowserSessionKey("test", b"a" * 32, b"b" * 32),
+            policy=BrowserSessionPolicy(frozenset({origin})),
+        )
+        envelope = codec.issue(actor, now=api_clock())
+        api = create_quality_application(
+            services=postgres_quality_services(pool, clock=api_clock),
+            sessions=codec,
+            cursors=EvidenceCursorCodec(b"c" * 32, clock=api_clock),
+            limits=RateLimitService(InMemoryRateLimitStore(), subject_pepper=b"d" * 32, clock=api_clock),
+            security=HttpSecurityPolicy(origin, frozenset({origin})),
+            clock=api_clock,
+            cases_enabled=True,
+        )
+        from pulseiq.workspace_api import create_workspace_application, postgres_workspace_services
+
+        workspace_application = create_workspace_application(
+            services=postgres_workspace_services(pool, clock=api_clock),
+            sessions=codec,
+            cursors=EvidenceCursorCodec(b"e" * 32, clock=api_clock),
+            limits=RateLimitService(InMemoryRateLimitStore(), subject_pepper=b"f" * 32, clock=api_clock),
+            security=HttpSecurityPolicy(origin, frozenset({origin})),
+            clock=api_clock,
+            cases_enabled=True,
+            activation_enabled=True,
+        )
+        from pulseiq.case_api import create_case_application, postgres_case_services
+
+        case_application = create_case_application(
+            services=postgres_case_services(pool, clock=api_clock),
+            sessions=codec,
+            cursors=EvidenceCursorCodec(b"g" * 32, clock=api_clock),
+            limits=RateLimitService(InMemoryRateLimitStore(), subject_pepper=b"h" * 32, clock=api_clock),
+            security=HttpSecurityPolicy(origin, frozenset({origin})),
+            clock=api_clock,
+        )
+        case_path = f"/api/v1/organizations/{ORG_A}/workspaces/{WORKSPACE_A}/cases"
+        api_path = f"/api/v1/organizations/{ORG_A}/workspaces/{WORKSPACE_A}/validation-runs/{validation_job_id}"
+
+        async def http_call(
+            resource: str,
+            *,
+            mutation: bool = False,
+            csrf: bool = True,
+            data: dict | None = None,
+            key: str | None = None,
+        ) -> tuple[int, object]:
+            messages: list[dict[str, object]] = []
+            payload = json.dumps(
+                data if data is not None else {"reason": command.reason, "expires_at": command.expires_at.isoformat()}
+            ).encode()
+            headers = [(b"cookie", envelope.set_cookie.split(";", 1)[0].encode())]
+            if mutation:
+                headers.extend(
+                    [
+                        (b"origin", origin.encode()),
+                        (b"content-type", b"application/json"),
+                        (b"idempotency-key", (key or command.request_id).encode()),
+                    ]
+                )
+                if csrf:
+                    headers.append((b"x-csrf-token", envelope.csrf_token.encode()))
+
+            async def receive() -> dict[str, object]:
+                return {"type": "http.request", "body": payload if mutation else b"", "more_body": False}
+
+            async def send(message: dict[str, object]) -> None:
+                messages.append(message)
+
+            selected_application = (
+                case_application
+                if resource.startswith("/api/")
+                else workspace_application
+                if resource.startswith("/workspace")
+                else api
+            )
+            path, _, query = (
+                resource if resource.startswith(("/workspace", "/api/")) else api_path + resource
+            ).partition("?")
+            await selected_application(
+                {
+                    "type": "http",
+                    "asgi": {"version": "3.0"},
+                    "http_version": "1.1",
+                    "method": "POST" if mutation else "GET",
+                    "scheme": "https",
+                    "server": ("app.pulseiq.africa", 443),
+                    "client": ("127.0.0.1", 1234),
+                    "path": path,
+                    "raw_path": path.encode(),
+                    "root_path": "",
+                    "query_string": query.encode(),
+                    "headers": headers,
+                },
+                receive,
+                send,
+            )
+            response_headers = dict(messages[0]["headers"])
+            payload = messages[1]["body"]
+            content = (
+                payload.decode()
+                if response_headers.get(b"content-type", b"").startswith(b"text/html")
+                else json.loads(payload)
+            )
+            return int(messages[0]["status"]), content
+
+        status, directory_document = asyncio.run(http_call("/workspace"))
+        assert status == 200 and "Open validation evidence" in directory_document
+        status, runs_document = asyncio.run(http_call(f"/workspace/organizations/{ORG_A}/workspaces/{WORKSPACE_A}"))
+        assert status == 200 and api_path + "/review" in runs_document
+        assert "Blocking issues" in runs_document
+        assert f"datasets/{DATASET_A}/activation/review?run={validation_job_id}" in runs_document
+        assert asyncio.run(http_call(f"/workspace/organizations/{ORG_B}/workspaces/{WORKSPACE_B}"))[0] == 403
+        status, document = asyncio.run(http_call("/review"))
+        assert status == 200 and "Review the evidence." in document
+        assert envelope.csrf_token in document
+        foreign_evidence = PostgresValidationEvidenceRepository(pool, DatabaseScope(ACTOR_B, ORG_B, WORKSPACE_B))
+        assert foreign_evidence.get_run(EvidenceScope(ORG_B, WORKSPACE_B, validation_job_id)) is None
+        status, body = asyncio.run(http_call("/metadata"))
+        assert status == 200 and body["can_acknowledge"] is True
+        assert body["run"]["mapping_version_id"] == mapping_version_id
+        assert body["run"]["artifact_sha256"] == artifact.parquet_sha256
+        assert len(body["run"]["dimensions"]) == 6
+        status, body = asyncio.run(http_call("/quality"))
+        assert status == 200 and body["status"] == "blocked"
+        assert body["effective_warning_count"] == 0
+        status, body = asyncio.run(http_call("/issues?limit=2"))
+        assert status == 200 and len(body["items"]) == 2 and body["next_cursor"]
+        assert asyncio.run(http_call("/issues/1/overrides", mutation=True, csrf=False))[0] == 403
+        status, body = asyncio.run(http_call("/issues/1/overrides", mutation=True))
+        assert status == 200 and body["replayed"] is True
+        assert asyncio.run(http_call("/metadata"))[1]["can_investigate"] is True
+        creation = {
+            "validation_run_id": validation_job_id,
+            "issue_ordinal": 1,
+            "reason": "Investigate the stored finding through authenticated HTTP.",
+        }
+        status, created_case = asyncio.run(http_call(case_path, mutation=True, data=creation, key=str(UUID(int=301))))
+        assert status == 200 and created_case["revision"] == 1
+        saved_case_id = created_case["case_id"]
+        status, case_metadata = asyncio.run(http_call(case_path + "/" + saved_case_id))
+        assert status == 200 and case_metadata["case"]["validation_run_id"] == validation_job_id
+        assert "start" in case_metadata["actions"] and case_metadata["member_labels"][ACTOR_E] == "Team member"
+        action = {
+            "expected_revision": 1,
+            "action": "start",
+            "reason": "Started the source follow-up through protected HTTP.",
+        }
+        assert (
+            asyncio.run(
+                http_call(
+                    case_path + "/" + saved_case_id + "/events", mutation=True, data=action, key=str(UUID(int=302))
+                )
+            )[1]["revision"]
+            == 2
+        )
+        assert (
+            asyncio.run(
+                http_call(
+                    case_path + "/" + saved_case_id + "/events", mutation=True, data=action, key=str(UUID(int=302))
+                )
+            )[1]["revision"]
+            == 2
+        )
+        status, case_page = asyncio.run(http_call(case_path + "?limit=1"))
+        assert status == 200 and case_page["items"][0]["case_id"] == saved_case_id
+        assert case_page["items"][0]["finding"]
+        status, case_document = asyncio.run(http_call(case_path + "/" + saved_case_id + "/review"))
+        assert status == 200 and "Original evidence" in case_document and "Record action" in case_document
+        assert asyncio.run(http_call(case_path + "/review?run=" + validation_job_id + "&issue=1"))[0] == 200
+        status, events = asyncio.run(http_call(case_path + "/" + saved_case_id + "/events?limit=1"))
+        assert status == 200 and len(events["items"]) == 1 and events["next_cursor"]
+
     with psycopg.connect(migrated_database) as connection:
         summary = connection.execute(
             """
@@ -1968,3 +2469,572 @@ def test_postgres_validation_persists_evidence_settles_and_replays_safely(migrat
             )
             assert connection.execute("SELECT count(*) FROM pulseiq.validation_runs").fetchone() == (0,)
             assert connection.execute("SELECT count(*) FROM pulseiq.validation_issue_overrides").fetchone() == (0,)
+
+    _assert_dataset_activation(migrated_database, validation_job_id)
+    _assert_saved_case_workflow(migrated_database, validation_job_id, now)
+
+
+def _assert_dataset_activation(admin_dsn: str, run_id: str) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from uuid import uuid4
+
+    from pulseiq.activation_api import create_activation_application, postgres_activation_services
+    from pulseiq.audit import AuditEvent
+    from pulseiq.datasets.activation_postgres import PostgresActivationRepository
+    from pulseiq.datasets.activation_service import (
+        ActivateDataset,
+        ActivationError,
+        ActivationScope,
+        DatasetActivationService,
+    )
+    from pulseiq.datasets.contracts import DatasetCapability
+
+    scope = ActivationScope(ORG_A, WORKSPACE_A, DATASET_A)
+    now = datetime.now(UTC)
+    session_id = str(uuid4())
+    with psycopg.connect(admin_dsn, autocommit=True) as connection:
+        connection.execute(
+            "INSERT INTO pulseiq.sessions(session_id,actor_id,authenticated_at,expires_at,status) "
+            "VALUES(%s,%s,%s,%s,'active')",
+            (session_id, ACTOR_E, now - timedelta(minutes=1), now + timedelta(minutes=10)),
+        )
+        lineage = connection.execute(
+            """SELECT dataset_version_id::text,mapping_version_id::text,encode(artifact_sha256,'hex'),
+                      encode(schema_fingerprint,'hex') FROM pulseiq.validation_runs WHERE validation_run_id=%s""",
+            (run_id,),
+        ).fetchone()
+        acknowledgement_start = connection.execute(
+            "SELECT overridden_at FROM pulseiq.validation_issue_overrides "
+            "WHERE validation_run_id=%s AND issue_ordinal=1",
+            (run_id,),
+        ).fetchone()[0]
+    actor = AuthenticatedActor(ACTOR_E, session_id, now - timedelta(minutes=1), now + timedelta(minutes=10), ("mfa",))
+    capability = DatasetCapability.CUSTOMER_ANALYTICS
+    with ConnectionPool(conninfo=admin_dsn, min_size=1, max_size=4, configure=_configure_application_role) as pool:
+        database_scope = DatabaseScope(ACTOR_E, ORG_A, WORKSPACE_A)
+        identity = PostgresIdentityRepository(pool, database_scope)
+        authorization = AuthorizationService(identity, identity, clock=lambda: datetime.now(UTC))
+        repository = PostgresActivationRepository(pool, database_scope)
+        service = DatasetActivationService(repository, authorization, clock=lambda: datetime.now(UTC))
+        command = ActivateDataset(
+            actor,
+            scope,
+            run_id,
+            *lineage,
+            (capability,),
+            0,
+            str(uuid4()),
+            "Reviewed customer analysis inputs and original warnings.",
+        )
+        codec = BrowserSessionCodec(
+            BrowserSessionKey("activation", b"a" * 32, b"b" * 32),
+            policy=BrowserSessionPolicy(frozenset({"https://app.pulseiq.africa"})),
+        )
+        envelope = codec.issue(actor, now=datetime.now(UTC))
+        application = create_activation_application(
+            services=postgres_activation_services(pool, clock=lambda: datetime.now(UTC)),
+            sessions=codec,
+            limits=RateLimitService(
+                InMemoryRateLimitStore(), subject_pepper=b"c" * 32, clock=lambda: datetime.now(UTC)
+            ),
+            security=HttpSecurityPolicy("https://app.pulseiq.africa", frozenset({"https://app.pulseiq.africa"})),
+            clock=lambda: datetime.now(UTC),
+        )
+        base = f"/api/v1/organizations/{ORG_A}/workspaces/{WORKSPACE_A}/datasets/{DATASET_A}/activation"
+
+        async def http_call(suffix, method="GET", body=b""):
+            path, _, query = (base + suffix).partition("?")
+            sent = []
+            headers = [("cookie", envelope.set_cookie.split(";", 1)[0])]
+            if method == "POST":
+                headers.extend(
+                    [
+                        ("origin", "https://app.pulseiq.africa"),
+                        ("x-csrf-token", envelope.csrf_token),
+                        ("content-type", "application/json"),
+                        ("idempotency-key", command.request_id),
+                    ]
+                )
+
+            async def receive():
+                return {"type": "http.request", "body": body, "more_body": False}
+
+            async def send(message):
+                sent.append(message)
+
+            await application(
+                {
+                    "type": "http",
+                    "asgi": {"version": "3.0"},
+                    "http_version": "1.1",
+                    "method": method,
+                    "scheme": "https",
+                    "server": ("app.pulseiq.africa", 443),
+                    "client": ("127.0.0.1", 1234),
+                    "path": path,
+                    "raw_path": path.encode(),
+                    "root_path": "",
+                    "query_string": query.encode(),
+                    "headers": [(key.encode(), value.encode()) for key, value in headers],
+                },
+                receive,
+                send,
+            )
+            response_headers = {key.decode(): value.decode() for key, value in sent[0]["headers"]}
+            response_body = b"".join(message.get("body", b"") for message in sent[1:])
+            return sent[0]["status"], response_body.decode() if response_headers.get("content-type", "").startswith(
+                "text/html"
+            ) else json.loads(response_body)
+
+        status, preview = asyncio.run(http_call(f"/preview?run={run_id}&capability=customer_analytics"))
+        assert status == 200 and preview["current"] is None and not preview["selection"]["rejection_codes"]
+        assert len(preview["capability_options"]) == 5
+        status, review = asyncio.run(http_call(f"/review?run={run_id}"))
+        assert status == 200 and "Choose what feeds your analysis" in review
+        status, access = asyncio.run(http_call("/session"))
+        assert status == 200 and access["actor_id"] == ACTOR_E and access["csrf"]
+        wire = {
+            name: getattr(command, name)
+            for name in (
+                "validation_run_id",
+                "dataset_version_id",
+                "mapping_version_id",
+                "artifact_sha256",
+                "schema_fingerprint",
+                "expected_revision",
+                "reason",
+            )
+        }
+        wire["capabilities"] = [capability.value]
+        status, created = asyncio.run(http_call("", "POST", json.dumps(wire).encode()))
+        assert status == 201 and created["decision"]["revision"] == 1 and not created["replayed"]
+        status, replayed = asyncio.run(http_call("", "POST", json.dumps(wire).encode()))
+        assert status == 200 and replayed["decision"] == created["decision"] and replayed["replayed"]
+        assert asyncio.run(http_call("/current?capability=customer_analytics"))[0] == 200
+        original = service.activate(command)
+        assert original.decision.revision == 1 and original.replayed
+        assert service.activate(command).decision == original.decision
+        current = service.active(actor, scope, capability=capability)
+        assert current.decision == original.decision
+        assert current.eligibility.warning_issue_ordinals
+        assert current.eligibility.acknowledged_warning_ordinals == (
+            (1,) if acknowledgement_start <= current.eligibility.evaluated_at else ()
+        )
+        # The pre-existing quality fixture uses an injected acknowledgement
+        # clock. Exercise its later effective state without a wall-clock sleep.
+        effective_service = DatasetActivationService(
+            repository, authorization, clock=lambda: max(datetime.now(UTC), acknowledgement_start)
+        )
+        assert effective_service.active(
+            actor, scope, capability=capability
+        ).eligibility.acknowledged_warning_ordinals == (1,)
+        with pytest.raises(ActivationError) as error:
+            service.active(actor, scope, capability=DatasetCapability.TRANSACTION_ANALYTICS)
+        assert error.value.code == "capability_not_activated"
+
+        def attempt(value):
+            try:
+                return service.activate(value)
+            except ActivationError as error:
+                return error.code
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(
+                executor.map(
+                    attempt,
+                    (
+                        replace(command, request_id=str(uuid4()), expected_revision=1),
+                        replace(command, request_id=str(uuid4()), expected_revision=1),
+                    ),
+                )
+            )
+        assert results.count("activation_revision_conflict") == 1
+        identical = replace(command, request_id=str(uuid4()), expected_revision=2)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(service.activate, (identical, identical)))
+        assert sum(result.replayed for result in results) == 1
+        assert results[0].decision == results[1].decision
+        assert service.activate(command).decision == original.decision
+        assert service.active(actor, scope, capability=capability).decision.revision == 3
+        with pytest.raises(ActivationError) as error:
+            service.activate(replace(command, reason="Changed original activation intent."))
+        assert error.value.code == "activation_request_conflict"
+
+        class FailingAudit(PostgresActivationRepository):
+            def _insert_audit(self, connection, event):
+                super()._insert_audit(connection, event)
+                raise RuntimeError("injected activation audit failure")
+
+        failing = DatasetActivationService(
+            FailingAudit(pool, database_scope), authorization, clock=lambda: datetime.now(UTC)
+        )
+        with pytest.raises(RuntimeError, match="injected activation audit failure"):
+            failing.activate(replace(command, request_id=str(uuid4()), expected_revision=3))
+        assert service.active(actor, scope, capability=capability).decision.revision == 3
+
+        # Bypass service checks to prove the database rejects an unfit capability
+        # and rolls back the otherwise matching audit event in the same transaction.
+        forged = replace(
+            original.decision,
+            activation_id=str(uuid4()),
+            revision=4,
+            request_id=str(uuid4()),
+            audit_event_id=str(uuid4()),
+            activated_at=datetime.now(UTC),
+            eligibility=replace(original.decision.eligibility, capabilities=(DatasetCapability.MODEL_EXPLORATION,)),
+        )
+        audit = AuditEvent(
+            forged.audit_event_id,
+            forged.activated_at,
+            ORG_A,
+            WORKSPACE_A,
+            ACTOR_E,
+            "dataset.activated",
+            "dataset_activation",
+            forged.activation_id,
+            forged.request_id,
+            forged.reason,
+            "sha256:" + "a" * 64,
+            "sha256:" + "b" * 64,
+        )
+        with pytest.raises(psycopg.errors.CheckViolation), repository.transaction(actor, scope) as transaction:
+            transaction.authorize(Permission.DATASET_MANAGE, at=datetime.now(UTC))
+            transaction.current()
+            transaction.append(forged, audit, expected_revision=3)
+
+        with pool.connection() as connection, connection.transaction():
+            _set_application_context(connection, actor_id=ACTOR_B, organization_id=ORG_B, workspace_id=WORKSPACE_B)
+            assert connection.execute("SELECT count(*) FROM pulseiq.dataset_activations").fetchone() == (0,)
+            assert connection.execute("SELECT count(*) FROM pulseiq.dataset_active_pointers").fetchone() == (0,)
+        with (
+            pytest.raises(psycopg.errors.InsufficientPrivilege),
+            pool.connection() as connection,
+            connection.transaction(),
+        ):
+            _set_application_context(connection, actor_id=ACTOR_E, organization_id=ORG_A, workspace_id=WORKSPACE_A)
+            connection.execute("UPDATE pulseiq.dataset_activations SET reason='Attempt to rewrite activation history.'")
+
+        # Fresh signed credentials truncate to seconds just like browser cookies.
+        fresh_session = str(uuid4())
+        fresh_time = datetime.now(UTC)
+        with psycopg.connect(admin_dsn, autocommit=True) as connection:
+            connection.execute(
+                "UPDATE pulseiq.sessions SET status='revoked',revoked_at=clock_timestamp() WHERE session_id=%s",
+                (session_id,),
+            )
+            connection.execute(
+                "INSERT INTO pulseiq.sessions(session_id,actor_id,authenticated_at,expires_at,status) "
+                "VALUES(%s,%s,%s,%s,'active')",
+                (fresh_session, ACTOR_E, fresh_time - timedelta(minutes=1), fresh_time + timedelta(minutes=10)),
+            )
+        fresh_actor = replace(
+            actor,
+            session_id=fresh_session,
+            authenticated_at=(fresh_time - timedelta(minutes=1)).replace(microsecond=0),
+            expires_at=(fresh_time + timedelta(minutes=10)).replace(microsecond=0),
+        )
+        assert service.activate(replace(command, actor=fresh_actor)).decision == original.decision
+        with pytest.raises(ActivationError):
+            service.activate(command)
+        # Direct adapter use must enforce revocation too, before a replay read.
+        with pytest.raises(ActivationError), repository.transaction(actor, scope) as transaction:
+            transaction.authorize(Permission.DATASET_MANAGE, at=datetime.now(UTC))
+            transaction.find_request(command.request_id)
+        with psycopg.connect(admin_dsn, autocommit=True) as connection:
+            assert connection.execute("SELECT count(*) FROM pulseiq.dataset_activations").fetchone() == (3,)
+            assert connection.execute(
+                """SELECT count(*) FROM pulseiq.dataset_activations newer
+                   JOIN pulseiq.dataset_activations older ON older.dataset_id=newer.dataset_id
+                       AND older.organization_id=newer.organization_id AND older.workspace_id=newer.workspace_id
+                       AND older.revision=newer.revision-1
+                   JOIN pulseiq.audit_events previous_event ON previous_event.event_id=older.audit_event_id
+                   JOIN pulseiq.audit_events current_event ON current_event.event_id=newer.audit_event_id
+                   WHERE current_event.before_hash=previous_event.after_hash"""
+            ).fetchone() == (2,)
+            assert connection.execute(
+                "SELECT count(*) FROM pulseiq.audit_events WHERE action='dataset.activated'"
+            ).fetchone() == (3,)
+            connection.execute(
+                "UPDATE pulseiq.dataset_versions SET status='quarantined',failure_code='test_quarantine' "
+                "WHERE dataset_version_id=%s",
+                (lineage[0],),
+            )
+        with pytest.raises(ActivationError) as error:
+            service.active(fresh_actor, scope, capability=capability)
+        assert error.value.code == "active_dataset_ineligible"
+        with psycopg.connect(admin_dsn, autocommit=True) as connection:
+            connection.execute(
+                "UPDATE pulseiq.dataset_versions SET status='ready',failure_code=NULL WHERE dataset_version_id=%s",
+                (lineage[0],),
+            )
+
+
+def _assert_saved_case_workflow(admin_dsn: str, run_id: str, now: datetime) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from uuid import uuid4
+
+    from pulseiq.audit import AuditEvent
+    from pulseiq.cases import (
+        CaseAction,
+        CaseDisposition,
+        CaseError,
+        CaseScope,
+        CaseStatus,
+        ChangeSavedCase,
+        CreateSavedCase,
+        SavedCaseService,
+    )
+    from pulseiq.cases_postgres import PostgresCaseRepository
+
+    session_c = str(uuid4())
+    with psycopg.connect(admin_dsn, autocommit=True) as connection:
+        connection.execute("UPDATE pulseiq.memberships SET role='approver' WHERE membership_id=%s", (MEMBERSHIP_A,))
+        connection.execute(
+            "UPDATE pulseiq.memberships SET case_label='Source steward' WHERE membership_id=%s", (MEMBERSHIP_E,)
+        )
+        connection.execute(
+            "UPDATE pulseiq.memberships SET case_label='Risk reviewer' WHERE membership_id=%s", (MEMBERSHIP_C,)
+        )
+        connection.execute(
+            "UPDATE pulseiq.memberships SET role='risk_reviewer' WHERE membership_id=%s", (MEMBERSHIP_C,)
+        )
+        connection.execute(
+            """INSERT INTO pulseiq.sessions(session_id,actor_id,authenticated_at,expires_at,status)
+               VALUES(%s,%s,%s,%s,'active')""",
+            (session_c, ACTOR_C, now - timedelta(minutes=5), now + timedelta(minutes=10)),
+        )
+    actors = {
+        identifier: AuthenticatedActor(
+            identifier, session, now - timedelta(minutes=5), now + timedelta(minutes=10), ("federated", "mfa")
+        )
+        for identifier, session in ((ACTOR_E, SESSION_E), (ACTOR_C, session_c), (ACTOR_A, SESSION_A))
+    }
+    scope = CaseScope(ORG_A, WORKSPACE_A)
+    with ConnectionPool(conninfo=admin_dsn, min_size=1, max_size=4, configure=_configure_application_role) as pool:
+
+        def service(identifier: str, repository: PostgresCaseRepository | None = None) -> SavedCaseService:
+            database_scope = DatabaseScope(identifier, ORG_A, WORKSPACE_A)
+            identity = PostgresIdentityRepository(pool, database_scope)
+            authorization = AuthorizationService(identity, identity, clock=lambda: now + timedelta(seconds=8))
+            repository = repository or PostgresCaseRepository(pool, database_scope)
+            return SavedCaseService(
+                repository,
+                authorization,
+                identity,
+                ValidationEvidenceService(PostgresValidationEvidenceRepository(pool, database_scope), authorization),
+                clock=lambda: now + timedelta(seconds=8),
+                directory=repository,
+            )
+
+        command = CreateSavedCase(
+            actors[ACTOR_E],
+            scope,
+            run_id,
+            1,
+            "Investigate the source duplicates without changing validation.",
+            str(uuid4()),
+        )
+        created = service(ACTOR_E).create(command)
+        assert service(ACTOR_E).create(command) == created
+        assert service(ACTOR_E).get(actors[ACTOR_E], scope, created.case_id) == created
+        page = service(ACTOR_E).list_cases(actors[ACTOR_E], scope, limit=1)
+        assert len(page) == 1 and page[0].case_id == created.case_id and page[0].owner_label == "Source steward"
+        assert page[0].finding
+        position = f"{page[0].created_at.isoformat()}|{page[0].case_id}"
+        assert (
+            service(ACTOR_E).list_cases(actors[ACTOR_E], scope, after=position, limit=1)[0].case_id != created.case_id
+        )
+        assignees = service(ACTOR_C).assignees(actors[ACTOR_C], scope, limit=1)
+        assert len(assignees) == 1 and assignees[0].label == "Risk reviewer"
+        next_assignee = service(ACTOR_C).assignees(actors[ACTOR_C], scope, after=assignees[0].actor_id, limit=1)
+        assert len(next_assignee) == 1 and next_assignee[0].label == "Source steward"
+        assert service(ACTOR_E).labels(actors[ACTOR_E], created)[ACTOR_E] == "Source steward"
+        with (
+            pool.connection() as connection,
+            pytest.raises(psycopg.errors.InsufficientPrivilege),
+            connection.transaction(),
+        ):
+            _set_application_context(connection, actor_id=ACTOR_E, organization_id=ORG_A, workspace_id=WORKSPACE_A)
+            connection.execute(
+                "UPDATE pulseiq.memberships SET case_label='Forged label' WHERE membership_id=%s", (MEMBERSHIP_E,)
+            )
+        assigned = service(ACTOR_C).change(
+            ChangeSavedCase(
+                actors[ACTOR_C],
+                scope,
+                created.case_id,
+                1,
+                CaseAction.ASSIGN,
+                "Assign source follow-up to a current verified reviewer.",
+                str(uuid4()),
+                owner_actor_id=ACTOR_C,
+            )
+        )
+        started = service(ACTOR_C).change(
+            ChangeSavedCase(
+                actors[ACTOR_C],
+                scope,
+                created.case_id,
+                2,
+                CaseAction.START,
+                "Started reviewing the immutable source evidence.",
+                str(uuid4()),
+            )
+        )
+        assert assigned.current.owner_actor_id == ACTOR_C
+        with pytest.raises(CaseError) as own:
+            service(ACTOR_C).change(
+                ChangeSavedCase(
+                    actors[ACTOR_C],
+                    scope,
+                    created.case_id,
+                    3,
+                    CaseAction.RESOLVE,
+                    "Attempted self-resolution must require independent review.",
+                    str(uuid4()),
+                    disposition=CaseDisposition.NO_ACTION_REQUIRED,
+                )
+            )
+        assert own.value.code == "independent_case_review_required"
+        note_commands = [
+            ChangeSavedCase(
+                actors[ACTOR_C],
+                scope,
+                created.case_id,
+                3,
+                CaseAction.NOTE,
+                f"Concurrent source review note number {index}.",
+                str(uuid4()),
+            )
+            for index in range(2)
+        ]
+
+        def write_note(command: ChangeSavedCase) -> str:
+            try:
+                service(ACTOR_C).change(command)
+                return "committed"
+            except CaseError as error:
+                return error.code
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(write_note, note_commands))
+        assert sorted(results) == ["case_revision_conflict", "committed"]
+        current = service(ACTOR_E).get(actors[ACTOR_E], scope, created.case_id)
+        assert current.current.revision == 4
+        assert service(ACTOR_E).create(command) == created  # Exact original response after later actions.
+
+        class FailAfterAudit(PostgresCaseRepository):
+            def _insert_audit(self, connection: psycopg.Connection, event: AuditEvent) -> None:
+                super()._insert_audit(connection, event)
+                raise RuntimeError("Injected audit transaction failure")
+
+        with pytest.raises(RuntimeError, match="Injected audit"):
+            service(ACTOR_C, FailAfterAudit(pool, DatabaseScope(ACTOR_C, ORG_A, WORKSPACE_A))).change(
+                ChangeSavedCase(
+                    actors[ACTOR_C],
+                    scope,
+                    created.case_id,
+                    4,
+                    CaseAction.NOTE,
+                    "This attempted action must roll back with its audit.",
+                    str(uuid4()),
+                )
+            )
+        assert service(ACTOR_E).get(actors[ACTOR_E], scope, created.case_id) == current
+        resolved = service(ACTOR_A).change(
+            ChangeSavedCase(
+                actors[ACTOR_A],
+                scope,
+                created.case_id,
+                4,
+                CaseAction.RESOLVE,
+                "Independent reviewer confirms that follow-up was recorded.",
+                str(uuid4()),
+                disposition=CaseDisposition.DATA_CORRECTION_REQUESTED,
+            )
+        )
+        assert resolved.current.status is CaseStatus.RESOLVED
+        reopened = service(ACTOR_E).change(
+            ChangeSavedCase(
+                actors[ACTOR_E],
+                scope,
+                created.case_id,
+                5,
+                CaseAction.REOPEN,
+                "New source evidence requires another investigation.",
+                str(uuid4()),
+            )
+        )
+        assert reopened.evidence_json == created.evidence_json and reopened.current.revision == 6
+        assert reopened.events[:3] == started.events
+        other = PostgresCaseRepository(pool, DatabaseScope(ACTOR_B, ORG_B, WORKSPACE_B))
+        assert other.get(CaseScope(ORG_B, WORKSPACE_B), created.case_id) is None
+        with pytest.raises(ValueError, match="outside"):
+            other.get(scope, created.case_id)
+        with psycopg.connect(admin_dsn, autocommit=True) as connection:
+            connection.execute(
+                "UPDATE pulseiq.sessions SET status='revoked',revision=revision+1,revoked_at=clock_timestamp() "
+                "WHERE session_id=%s",
+                (SESSION_E,),
+            )
+            new_session = str(uuid4())
+            connection.execute(
+                """INSERT INTO pulseiq.sessions(session_id,actor_id,authenticated_at,expires_at,status)
+                   VALUES(%s,%s,%s,%s,'active')""",
+                (new_session, ACTOR_E, now, now + timedelta(minutes=10)),
+            )
+        with pytest.raises(CaseError) as revoked:
+            service(ACTOR_E).get(actors[ACTOR_E], scope, created.case_id)
+        assert revoked.value.code == "case_access_denied"
+        fresh_actor = replace(actors[ACTOR_E], session_id=new_session, authenticated_at=now)
+        assert service(ACTOR_E).get(fresh_actor, scope, created.case_id) == reopened
+        with pytest.raises(CaseError) as stale_commit:
+            service(ACTOR_E)._commit(reopened, actors[ACTOR_E], expected_revision=5)
+        assert stale_commit.value.code == "case_access_denied"
+
+    with psycopg.connect(admin_dsn) as connection:
+        assert connection.execute(
+            "SELECT count(*) FROM pulseiq.case_events WHERE case_id=%s", (created.case_id,)
+        ).fetchone() == (6,)
+        assert connection.execute(
+            "SELECT count(*) FROM pulseiq.audit_events WHERE target_type='saved_case' AND target_id=%s",
+            (created.case_id,),
+        ).fetchone() == (6,)
+        with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
+            connection.execute("DELETE FROM pulseiq.case_events WHERE case_id=%s", (created.case_id,))
+        connection.rollback()
+        with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
+            connection.execute("UPDATE pulseiq.saved_cases SET evidence_json='{}' WHERE case_id=%s", (created.case_id,))
+        connection.rollback()
+        with pytest.raises(psycopg.errors.CheckViolation), connection.transaction():
+            connection.execute(
+                """INSERT INTO pulseiq.saved_cases(case_id,organization_id,workspace_id,validation_run_id,
+                       issue_ordinal,created_by,created_at,evidence_json,evidence_sha256)
+                       VALUES(%s,%s,%s,%s,1,%s,%s,%s,decode(%s,'hex'))""",
+                (
+                    str(uuid4()),
+                    ORG_A,
+                    WORKSPACE_A,
+                    run_id,
+                    ACTOR_E,
+                    now,
+                    created.evidence_json,
+                    created.evidence_sha256,
+                ),
+            )
+        with pytest.raises(psycopg.errors.ForeignKeyViolation):
+            connection.execute(
+                """INSERT INTO pulseiq.saved_cases(case_id,organization_id,workspace_id,validation_run_id,
+                   issue_ordinal,created_by,created_at,evidence_json,evidence_sha256)
+                   VALUES(%s,%s,%s,%s,1,%s,%s,%s,decode(%s,'hex'))""",
+                (
+                    str(uuid4()),
+                    ORG_B,
+                    WORKSPACE_B,
+                    run_id,
+                    ACTOR_B,
+                    now,
+                    created.evidence_json,
+                    created.evidence_sha256,
+                ),
+            )

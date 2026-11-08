@@ -47,6 +47,11 @@ class Permission(StrEnum):
     REPORT_DELIVER = "report.deliver"
     AUDIT_VIEW = "audit.view"
     ASSISTANT_QUERY = "assistant.query"
+    CASE_VIEW = "case.view"
+    CASE_CREATE = "case.create"
+    CASE_ASSIGN = "case.assign"
+    CASE_ACT = "case.act"
+    CASE_RESOLVE = "case.resolve"
 
 
 class MembershipStatus(StrEnum):

@@ -38,6 +38,14 @@ def test_ingest_csv_returns_normalized_data_and_reproducible_metadata() -> None:
     ]
 
 
+def test_explicit_delimiter_handles_known_single_column_data_and_respects_policy() -> None:
+    payload = b"label\nperson@example.com\n"
+    assert ingest_csv(payload, filename="data.csv", delimiter=",").dataframe.iloc[0]["label"] == "person@example.com"
+    with pytest.raises(UploadRejected) as error:
+        ingest_csv(payload, filename="data.csv", delimiter="^")
+    assert error.value.code is UploadErrorCode.UNSUPPORTED_DELIMITER
+
+
 @pytest.mark.parametrize(
     ("payload", "filename", "policy", "expected_code"),
     [

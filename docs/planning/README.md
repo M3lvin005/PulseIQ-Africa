@@ -8,6 +8,16 @@ The initial reverse-engineering phase was read-only. Subsequent delivery cycles 
 
 ## Read in this order
 
+The delivery objective, phases, and definitions of done are in [`product_goal_and_phases.md`](product_goal_and_phases.md).
+
+For the current delivery order, available capabilities and remaining completion criteria, read [`remaining_work.md`](remaining_work.md), updated 2026-11-05. It preserves anonymous temporary use as the default and treats saved/shared features as optional.
+
+The first integration slice is specified in [`quality_review_contract.md`](quality_review_contract.md), including proposed routes, authorization, UI states, and requirement-linked acceptance cases.
+
+The expanded multi-function business scope and connection roadmap are in [`business_modules_and_connectors.md`](business_modules_and_connectors.md).
+
+Start with [`current_baseline.md`](current_baseline.md) for the 2026-11-02 consolidated product scope, completion boundaries, missing specifications, and recommended next delivery. The reverse specification below is a historical baseline; implementation cycles record subsequent changes.
+
 1. [`../../specs/pulseiq_africa_reverse_spec.md`](../../specs/pulseiq_africa_reverse_spec.md) — evidence-based specification of every current module, page, formula, rule, model path, dataset property, limitation, and defect.
 2. [`product_ui_ux_blueprint.md`](product_ui_ux_blueprint.md) — product wedge, personas, information architecture, user journeys, screen/state requirements, accessible design system, responsive behavior, and research plan.
 3. [`design_system.md`](design_system.md) — portable light/dark tokens, spacing, alignment, responsive composition, component rules, and UI quality gate.
@@ -141,3 +151,5 @@ Regulatory applicability must be confirmed by qualified counsel for the launch e
 - [x] Reproducible environment and rendered browser/device/accessibility validation, with manual AT residuals documented.
 - [x] Automated dependency/source/secret gates and validated CycloneDX SBOM.
 - [ ] Counsel/compliance acceptance and DPIA before real personal/credit data.
+
+- [Browser-bound authentication flow](authentication_flow.md) — implemented callback boundary, verification evidence and open production acceptance.

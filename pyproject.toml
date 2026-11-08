@@ -9,17 +9,27 @@ description = "Decision-intelligence prototype for governed portfolio analysis."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "anyio>=4.14.2,<5",
     "boto3>=1.43.73,<2",
     "celery[redis]>=5.6.3,<6",
+    "defusedxml>=0.7.1,<1",
     "numpy>=1.26,<3",
+    "openpyxl>=3.1.5,<4",
     "pandas>=2.2,<4",
     "plotly>=5.20,<7",
     "psycopg[binary,pool]>=3.3.4,<4",
     "pyarrow>=25.0.1,<26",
+    "pyjwt[crypto]>=2.15.1,<3",
+    "redis>=6.4.0,<7",
     "reportlab>=4,<5",
     "scikit-learn>=1.3,<2",
-    "streamlit>=1.36,<2",
+    "starlette>=1.6,<2",
+    "streamlit>=1.66.1,<2",
+    "uvicorn>=0.54.0,<1",
 ]
+
+[project.scripts]
+pulseiq-saved = "pulseiq.saved_cli:main"
 
 [dependency-groups]
 dev = [
@@ -34,13 +44,16 @@ dev = [
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+pulseiq = ["assets/brand/*.svg", "assets/brand/*.png", "assets/quality/*.html", "assets/quality/*.css", "assets/quality/*.js", "assets/cases/*.html", "assets/cases/*.css", "assets/cases/*.js", "assets/activation/*.html", "assets/activation/*.css", "assets/activation/*.js", "assets/outcomes/*.html", "assets/outcomes/*.css", "assets/outcomes/*.js", "assets/analysis/*.html", "assets/analysis/*.css", "assets/analysis/*.js"]
+
 [tool.pytest.ini_options]
-addopts = "--strict-config --strict-markers --cov=pulseiq.audit --cov=pulseiq.datasets --cov=pulseiq.http_security --cov=pulseiq.identity --cov=pulseiq.ingestion --cov=pulseiq.jobs --cov=pulseiq.modeling --cov=pulseiq.portfolio_metrics --cov=pulseiq.postgres --cov=pulseiq.privacy --cov=pulseiq.production_config --cov=pulseiq.rate_limit --cov-report=term-missing --cov-fail-under=90"
+addopts = "--strict-config --strict-markers --cov=pulseiq.saved_host --cov=pulseiq.saved_cli --cov=pulseiq.saved_outcomes --cov=pulseiq.saved_outcomes_postgres --cov=pulseiq.saved_outcome_api --cov=pulseiq.saved_outcome_review --cov=pulseiq.activation_api --cov=pulseiq.activation_review --cov=pulseiq.audit --cov=pulseiq.cases --cov=pulseiq.cases_postgres --cov=pulseiq.case_api --cov=pulseiq.case_review --cov=pulseiq.auth_api --cov=pulseiq.datasets --cov=pulseiq.http_security --cov=pulseiq.identity --cov=pulseiq.ingestion --cov=pulseiq.investigations --cov=pulseiq.investigation_reports --cov=pulseiq.jobs --cov=pulseiq.modeling --cov=pulseiq.portfolio_metrics --cov=pulseiq.postgres --cov=pulseiq.privacy --cov=pulseiq.production_config --cov=pulseiq.quality_api --cov=pulseiq.quality_review --cov=pulseiq.workspaces --cov=pulseiq.workspaces_postgres --cov=pulseiq.workspace_api --cov=pulseiq.portal --cov=pulseiq.rate_limit --cov-report=term-missing --cov-fail-under=90"
 testpaths = ["tests"]
 
 [tool.coverage.run]
 branch = true
-source = ["pulseiq.audit", "pulseiq.datasets", "pulseiq.http_security", "pulseiq.identity", "pulseiq.ingestion", "pulseiq.jobs", "pulseiq.modeling", "pulseiq.portfolio_metrics", "pulseiq.postgres", "pulseiq.privacy", "pulseiq.production_config", "pulseiq.rate_limit"]
+source = ["pulseiq.saved_host", "pulseiq.saved_cli", "pulseiq.saved_outcomes", "pulseiq.saved_outcomes_postgres", "pulseiq.saved_outcome_api", "pulseiq.saved_outcome_review", "pulseiq.activation_review", "pulseiq.activation_api", "pulseiq.audit", "pulseiq.cases", "pulseiq.cases_postgres", "pulseiq.case_api", "pulseiq.case_review", "pulseiq.auth_api", "pulseiq.datasets", "pulseiq.http_security", "pulseiq.identity", "pulseiq.ingestion", "pulseiq.investigations", "pulseiq.investigation_reports", "pulseiq.jobs", "pulseiq.modeling", "pulseiq.portfolio_metrics", "pulseiq.postgres", "pulseiq.privacy", "pulseiq.production_config", "pulseiq.quality_api", "pulseiq.workspaces", "pulseiq.workspaces_postgres", "pulseiq.workspace_api", "pulseiq.portal", "pulseiq.rate_limit"]
 
 [tool.coverage.report]
 exclude_also = [

@@ -11,6 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from .analytics import format_currency
+from .brand import BRAND_SYMBOL
 from .datasets import AssessmentStatus, DatasetAssessment, DatasetCapability, IssueSeverity
 from .exports import safe_csv_bytes
 from .portfolio_metrics import MetricStatus, MetricValue
@@ -46,9 +47,9 @@ LIGHT_THEME_TOKENS = """
         --pulse-overlay: rgba(255, 255, 255, 0.96);
         --pulse-glass: rgba(255, 255, 255, 0.78);
         --pulse-glass-border: rgba(255, 255, 255, 0.72);
-        --pulse-shadow-sm: 0 5px 18px rgba(11, 23, 57, 0.035);
-        --pulse-shadow-md: 0 10px 30px rgba(11, 23, 57, 0.06);
-        --pulse-shadow-float: 0 12px 34px rgba(11, 23, 57, 0.18);
+        --pulse-shadow-sm: none;
+        --pulse-shadow-md: none;
+        --pulse-shadow-float: none;
         --pulse-hero-start: #0B1739;
         --pulse-hero-mid: #132968;
         --pulse-hero-end: #3154F5;
@@ -56,8 +57,7 @@ LIGHT_THEME_TOKENS = """
         --pulse-hero-muted: #D7E0FF;
         --pulse-hero-pill: rgba(255, 255, 255, 0.13);
         --pulse-hero-pill-border: rgba(255, 255, 255, 0.24);
-        --pulse-hero-glow: rgba(53, 191, 234, 0.22);
-        --pulse-brand-shadow: 0 8px 18px rgba(49, 84, 245, 0.24);
+        --pulse-brand-shadow: none;
 """
 
 DARK_THEME_TOKENS = """
@@ -87,9 +87,9 @@ DARK_THEME_TOKENS = """
         --pulse-overlay: rgba(17, 27, 45, 0.97);
         --pulse-glass: rgba(22, 34, 56, 0.78);
         --pulse-glass-border: rgba(166, 187, 226, 0.22);
-        --pulse-shadow-sm: 0 5px 18px rgba(0, 0, 0, 0.18);
-        --pulse-shadow-md: 0 10px 30px rgba(0, 0, 0, 0.26);
-        --pulse-shadow-float: 0 12px 34px rgba(0, 0, 0, 0.42);
+        --pulse-shadow-sm: none;
+        --pulse-shadow-md: none;
+        --pulse-shadow-float: none;
         --pulse-hero-start: #101B34;
         --pulse-hero-mid: #172B5B;
         --pulse-hero-end: #344FBE;
@@ -97,12 +97,81 @@ DARK_THEME_TOKENS = """
         --pulse-hero-muted: #D1DAF4;
         --pulse-hero-pill: rgba(255, 255, 255, 0.10);
         --pulse-hero-pill-border: rgba(255, 255, 255, 0.20);
-        --pulse-hero-glow: rgba(102, 202, 233, 0.15);
-        --pulse-brand-shadow: 0 8px 18px rgba(0, 0, 0, 0.30);
+        --pulse-brand-shadow: none;
 """
 
 CSS = """
 <style>
+    [data-testid="stTabs"] [role="tablist"] {
+        width: fit-content;
+        max-width: 100%;
+        gap: 0.25rem;
+        padding: 0.3rem;
+        border: 1px solid var(--pulse-border);
+        border-radius: 1rem;
+        background: var(--pulse-glass);
+        backdrop-filter: blur(16px) saturate(125%);
+        -webkit-backdrop-filter: blur(16px) saturate(125%);
+    }
+    [data-testid="stTabs"] [role="tab"] {
+        color: var(--pulse-text) !important;
+        min-height: 44px;
+        padding: 0.65rem 0.95rem;
+        border: 1px solid transparent;
+        border-radius: 0.75rem;
+        cursor: pointer;
+    }
+    [data-testid="stTabs"] [role="tab"] p {
+        color: inherit !important;
+        min-height: 0;
+        white-space: nowrap;
+    }
+    [data-testid="stTabs"] .react-aria-SelectionIndicator,
+    [data-testid="stTabs"] [data-baseweb="tab-highlight"] {
+        display: none;
+    }
+    [data-testid="stTabs"] [role="tab"][aria-selected="true"],
+    [data-testid="stTabs"] [role="tab"][aria-selected="true"] p {
+        color: var(--pulse-accent-text) !important;
+        font-weight: 700;
+    }
+    [data-testid="stTabs"] [role="tab"][aria-selected="true"] {
+        background: var(--pulse-surface);
+        border-color: var(--pulse-border-strong);
+        box-shadow: var(--pulse-shadow-sm);
+    }
+    button, input, textarea, select, [role="tab"], .react-aria-ComboBox {
+        box-shadow: none !important;
+    }
+    button:focus:not(:focus-visible), [role="tab"]:focus:not(:focus-visible),
+    input:focus:not(:focus-visible), textarea:focus:not(:focus-visible) {
+        outline: none !important;
+    }
+    [data-testid="stTabs"] [role="tab"]::after {
+        display: none !important;
+    }
+    button, [role="option"], summary { cursor: pointer; }
+    button:disabled, [aria-disabled="true"] { cursor: not-allowed; }
+    input, textarea { cursor: text; }
+    [role="group"]:has(> input[role="combobox"]),
+    .react-aria-ComboBox:focus-within {
+        border-color: var(--pulse-border-strong) !important;
+        box-shadow: none !important;
+    }
+    .stButton > button:active, .stDownloadButton > button:active,
+    [data-testid="stTabs"] [role="tab"]:active {
+        background: var(--pulse-accent-soft);
+        color: var(--pulse-accent-text);
+    }
+    @media (hover: hover) and (pointer: fine) {
+        [data-testid="stTabs"] [role="tab"]:hover {
+            background: var(--pulse-hover);
+            color: var(--pulse-accent-text) !important;
+        }
+    }
+    @supports not (backdrop-filter: blur(1px)) {
+        [data-testid="stTabs"] [role="tablist"] { background: var(--pulse-surface-raised); }
+    }
     :root {
 __THEME_TOKENS__
         --pulse-space-1: 0.25rem;
@@ -226,11 +295,16 @@ __SYSTEM_THEME__
         flex: 0 0 42px;
         border-radius: 0.75rem;
         color: var(--pulse-hero-text) !important;
-        background: linear-gradient(145deg, var(--pulse-accent), var(--pulse-accent-strong));
+        background: #0B1739;
         box-shadow: var(--pulse-brand-shadow);
         font-size: 0.72rem;
         font-weight: 800;
         letter-spacing: -0.04em;
+    }
+    .pulse-brand-mark svg {
+        width: 36px;
+        height: 36px;
+        display: block;
     }
     .pulse-brand-name {
         display: block;
@@ -248,14 +322,7 @@ __SYSTEM_THEME__
         border: 1px solid var(--pulse-border);
         border-radius: var(--pulse-radius-xl);
         padding: clamp(1.2rem, 3vw, 2rem);
-        background:
-            radial-gradient(circle at 92% 20%, var(--pulse-hero-glow), transparent 24%),
-            linear-gradient(
-                118deg,
-                var(--pulse-hero-start) 0%,
-                var(--pulse-hero-mid) 62%,
-                var(--pulse-hero-end) 120%
-            );
+        background: var(--pulse-hero-start);
         box-shadow: var(--pulse-shadow-md);
         margin-bottom: 1.15rem;
         overflow: hidden;
@@ -666,13 +733,13 @@ __SYSTEM_THEME__
     .st-key-theme_switcher button[data-variant="segmented_control"][data-selected="true"] {
         color: var(--pulse-accent-text) !important;
         background: var(--pulse-accent-soft) !important;
-        border-color: var(--pulse-accent) !important;
+        border-color: var(--pulse-border-strong) !important;
     }
     .st-key-theme_switcher button[data-variant="segmented_control"]:hover,
     .st-key-theme_switcher button[data-variant="segmented_control"]:focus-visible {
         color: var(--pulse-accent-text) !important;
         background: var(--pulse-hover) !important;
-        border-color: var(--pulse-accent) !important;
+        border-color: var(--pulse-border-strong) !important;
     }
     @supports not (backdrop-filter: blur(1px)) {
         .pulse-workflow,
@@ -698,7 +765,7 @@ __SYSTEM_THEME__
         font-size: 0.88rem;
     }
     :focus-visible {
-        outline: 3px solid var(--pulse-accent) !important;
+        outline: 2px solid var(--pulse-text) !important;
         outline-offset: 2px !important;
     }
     .skip-link {
@@ -857,6 +924,14 @@ __SYSTEM_THEME__
         .pulse-workflow li { min-width: 0; }
     }
     @media (max-width: 767.98px) {
+        .st-key-comparison_metrics [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+            flex: 1 1 100%;
+            min-width: 100%;
+        }
+        .st-key-comparison_metrics [data-testid="stMetricValue"] {
+            white-space: normal;
+            overflow-wrap: anywhere;
+        }
         [data-testid="stSidebar"],
         [data-testid="stSidebarCollapsedControl"],
         [data-testid="stExpandSidebarButton"] {
@@ -1051,9 +1126,9 @@ def sidebar_brand() -> None:
     """Render the compact product identity used by the workspace rail."""
 
     st.sidebar.markdown(
-        """
+        f"""
         <div class="pulse-brand" aria-label="PulseIQ Africa">
-            <span class="pulse-brand-mark" aria-hidden="true">PIQ</span>
+            <span class="pulse-brand-mark" aria-hidden="true">{BRAND_SYMBOL}</span>
             <span>
                 <span class="pulse-brand-name">PulseIQ Africa</span>
                 <span class="pulse-brand-meta">Decision assurance</span>
@@ -1303,7 +1378,9 @@ def currency_metric(value: float | int) -> str:
 
 
 def require_dataset_message() -> None:
-    st.info("Load the demo dataset or upload a CSV from the Upload Data page to activate this section.")
+    st.info(
+        "Load the demo dataset or upload a CSV or Excel worksheet from the Upload Data page to activate this section."
+    )
 
 
 def render_dataset_assessment(assessment: DatasetAssessment) -> None:

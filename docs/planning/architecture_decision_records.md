@@ -1,6 +1,6 @@
 # PulseIQ Africa Architecture Decision Records
 
-All records are **Proposed** until stakeholder review. They document planning decisions, alternatives, consequences, and validation gates.
+Read each record's status individually: ADR-001 is accepted for the current product shell; other decisions remain proposed unless explicitly marked accepted. They document planning decisions, alternatives, consequences, and validation gates.
 
 ## ADR-001: Use a staged architecture rather than immediately replacing Streamlit
 

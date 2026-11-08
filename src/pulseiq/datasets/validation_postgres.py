@@ -42,73 +42,13 @@ class PostgresDatasetValidationRepository:
         for identifier in (dataset_version_id, mapping_version_id, organization_id, workspace_id):
             UUID(identifier)
         with self._pool.connection() as connection, connection.transaction():
-            row = connection.execute(
-                """
-                SELECT version.revision, version.status, artifact.object_key,
-                       encode(artifact.artifact_sha256, 'hex'),
-                       encode(artifact.schema_fingerprint, 'hex'),
-                       artifact.row_count, artifact.column_count,
-                       mapping.dataset_id::text, mapping.confirmed_by::text,
-                       mapping.confirmed_at, mapping.reason,
-                       run.validation_run_id::text
-                FROM pulseiq.dataset_versions AS version
-                JOIN pulseiq.dataset_artifacts AS artifact USING (
-                    dataset_version_id, organization_id, workspace_id
-                )
-                JOIN pulseiq.schema_mapping_versions AS mapping USING (
-                    dataset_version_id, organization_id, workspace_id
-                )
-                LEFT JOIN pulseiq.validation_runs AS run
-                  ON run.mapping_version_id = mapping.mapping_version_id
-                WHERE version.dataset_version_id = %s
-                  AND mapping.mapping_version_id = %s
-                  AND version.organization_id = %s
-                  AND version.workspace_id = %s
-                """,
-                (dataset_version_id, mapping_version_id, organization_id, workspace_id),
-                prepare=True,
-            ).fetchone()
-            if row is None:
-                return None
-            field_rows = connection.execute(
-                """
-                SELECT source_column, normalized_column, governed_concept,
-                       target_type, nullable, unit_semantics, currency_mode,
-                       currency_code, period_semantics, amount_direction, time_semantics
-                FROM pulseiq.schema_mapping_fields
-                WHERE mapping_version_id = %s AND dataset_version_id = %s
-                ORDER BY source_column
-                """,
-                (mapping_version_id, dataset_version_id),
-                prepare=True,
-            ).fetchall()
-        fingerprint = str(row[4])
-        mapping = SchemaMappingVersion(
-            mapping_version_id=mapping_version_id,
-            dataset_version_id=dataset_version_id,
-            dataset_id=str(row[7]),
-            organization_id=organization_id,
-            workspace_id=workspace_id,
-            schema_fingerprint=fingerprint,
-            fields=tuple(self._mapping_field(field) for field in field_rows),
-            confirmed_by=str(row[8]),
-            confirmed_at=row[9],
-            reason=str(row[10]),
-        )
-        return ValidationContext(
-            dataset_version_id=dataset_version_id,
-            organization_id=organization_id,
-            workspace_id=workspace_id,
-            dataset_revision=int(row[0]),
-            status=DatasetVersionStatus(str(row[1])),
-            artifact_object_key=str(row[2]),
-            artifact_sha256=str(row[3]),
-            schema_fingerprint=fingerprint,
-            artifact_row_count=int(row[5]),
-            artifact_column_count=int(row[6]),
-            mapping=mapping,
-            existing_validation_run_id=str(row[11]) if row[11] is not None else None,
-        )
+            return read_validation_context(
+                connection,
+                dataset_version_id=dataset_version_id,
+                mapping_version_id=mapping_version_id,
+                organization_id=organization_id,
+                workspace_id=workspace_id,
+            )
 
     def complete_validation(self, run: ValidationRun, *, expected_revision: int) -> None:
         for identifier in (
@@ -418,3 +358,81 @@ class PostgresDatasetValidationRepository:
             amount_direction=AmountDirection(str(row[9])),
             time_semantics=TimeSemantics(str(row[10])),
         )
+
+
+def read_validation_context(
+    connection: Connection[TupleRow],
+    *,
+    dataset_version_id: str,
+    mapping_version_id: str,
+    organization_id: str,
+    workspace_id: str,
+) -> ValidationContext | None:
+    """Decode exact immutable lineage using the caller's authorized transaction."""
+    row = connection.execute(
+        """
+        SELECT version.revision, version.status, artifact.object_key,
+               encode(artifact.artifact_sha256, 'hex'),
+               encode(artifact.schema_fingerprint, 'hex'),
+               artifact.row_count, artifact.column_count,
+               mapping.dataset_id::text, mapping.confirmed_by::text,
+               mapping.confirmed_at, mapping.reason,
+               run.validation_run_id::text
+        FROM pulseiq.dataset_versions AS version
+        JOIN pulseiq.dataset_artifacts AS artifact USING (
+            dataset_version_id, organization_id, workspace_id
+        )
+        JOIN pulseiq.schema_mapping_versions AS mapping USING (
+            dataset_version_id, organization_id, workspace_id
+        )
+        LEFT JOIN pulseiq.validation_runs AS run
+          ON run.mapping_version_id = mapping.mapping_version_id
+        WHERE version.dataset_version_id = %s
+          AND mapping.mapping_version_id = %s
+          AND version.organization_id = %s
+          AND version.workspace_id = %s
+        """,
+        (dataset_version_id, mapping_version_id, organization_id, workspace_id),
+        prepare=True,
+    ).fetchone()
+    if row is None:
+        return None
+    field_rows = connection.execute(
+        """
+        SELECT source_column, normalized_column, governed_concept,
+               target_type, nullable, unit_semantics, currency_mode,
+               currency_code, period_semantics, amount_direction, time_semantics
+        FROM pulseiq.schema_mapping_fields
+        WHERE mapping_version_id = %s AND dataset_version_id = %s
+        ORDER BY source_column
+        """,
+        (mapping_version_id, dataset_version_id),
+        prepare=True,
+    ).fetchall()
+    fingerprint = str(row[4])
+    mapping = SchemaMappingVersion(
+        mapping_version_id=mapping_version_id,
+        dataset_version_id=dataset_version_id,
+        dataset_id=str(row[7]),
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+        schema_fingerprint=fingerprint,
+        fields=tuple(PostgresDatasetValidationRepository._mapping_field(field) for field in field_rows),
+        confirmed_by=str(row[8]),
+        confirmed_at=row[9],
+        reason=str(row[10]),
+    )
+    return ValidationContext(
+        dataset_version_id=dataset_version_id,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+        dataset_revision=int(row[0]),
+        status=DatasetVersionStatus(str(row[1])),
+        artifact_object_key=str(row[2]),
+        artifact_sha256=str(row[3]),
+        schema_fingerprint=fingerprint,
+        artifact_row_count=int(row[5]),
+        artifact_column_count=int(row[6]),
+        mapping=mapping,
+        existing_validation_run_id=str(row[11]) if row[11] is not None else None,
+    )

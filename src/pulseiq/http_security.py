@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 _NONCE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{22,128}$")
 _ALLOWED_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"})
-_ALLOWED_REQUEST_HEADERS = ("Content-Type", "X-CSRF-Token", "X-Request-ID")
+_ALLOWED_REQUEST_HEADERS = ("Content-Type", "X-CSRF-Token", "X-Request-ID", "Idempotency-Key")
 
 
 class CorsDenied(RuntimeError):

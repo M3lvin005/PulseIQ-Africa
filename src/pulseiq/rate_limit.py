@@ -24,6 +24,13 @@ class RateLimitScope(StrEnum):
     ASSISTANT_QUERY_ACTOR = "assistant_query_actor"
     REPORT_GENERATE_ACTOR = "report_generate_actor"
     EXPORT_ACTOR = "export_actor"
+    QUALITY_READ_ACTOR = "quality_read_actor"
+    QUALITY_OVERRIDE_ACTOR = "quality_override_actor"
+    WORKSPACE_READ_ACTOR = "workspace_read_actor"
+    CASE_READ_ACTOR = "case_read_actor"
+    CASE_WRITE_ACTOR = "case_write_actor"
+    ACTIVATION_READ_ACTOR = "activation_read_actor"
+    ACTIVATION_WRITE_ACTOR = "activation_write_actor"
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +55,13 @@ DEFAULT_RATE_LIMIT_POLICIES: Mapping[RateLimitScope, RateLimitPolicy] = {
     RateLimitScope.ASSISTANT_QUERY_ACTOR: RateLimitPolicy(30, timedelta(minutes=1)),
     RateLimitScope.REPORT_GENERATE_ACTOR: RateLimitPolicy(6, timedelta(minutes=10)),
     RateLimitScope.EXPORT_ACTOR: RateLimitPolicy(20, timedelta(minutes=10)),
+    RateLimitScope.QUALITY_READ_ACTOR: RateLimitPolicy(120, timedelta(minutes=1)),
+    RateLimitScope.QUALITY_OVERRIDE_ACTOR: RateLimitPolicy(10, timedelta(minutes=10)),
+    RateLimitScope.WORKSPACE_READ_ACTOR: RateLimitPolicy(120, timedelta(minutes=1)),
+    RateLimitScope.CASE_READ_ACTOR: RateLimitPolicy(120, timedelta(minutes=1)),
+    RateLimitScope.CASE_WRITE_ACTOR: RateLimitPolicy(30, timedelta(minutes=1)),
+    RateLimitScope.ACTIVATION_READ_ACTOR: RateLimitPolicy(120, timedelta(minutes=1)),
+    RateLimitScope.ACTIVATION_WRITE_ACTOR: RateLimitPolicy(10, timedelta(minutes=10)),
 }
 
 

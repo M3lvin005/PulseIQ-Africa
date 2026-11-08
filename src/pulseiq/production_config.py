@@ -314,3 +314,90 @@ def _validate_reference(value: str, name: str, invalid: list[str]) -> str:
         invalid.append(name)
         return ""
     return value
+
+
+@dataclass(frozen=True, slots=True)
+class SavedHostConfig:
+    """Explicit retained-host credentials; anonymous use never loads this config."""
+
+    security: ProductionSecurityConfig
+    auth_database_url: str = field(repr=False)
+    login_binding_key: bytes = field(repr=False)
+    cursor_signing_key: bytes = field(repr=False)
+    mfa_amr_values: frozenset[str]
+    normalized_bucket: str
+    aws_region: str
+    expected_bucket_owner: str
+    oidc_client_secret: str | None = field(default=None, repr=False)
+
+
+def load_saved_host_config(environment: Mapping[str, str]) -> SavedHostConfig:
+    """Require separate runtime roles, independent keys and explicit provider MFA."""
+    security = load_production_security_config(environment)
+    invalid: list[str] = []
+    redis = urlsplit(security.redis_url)
+    redis_query = parse_qs(redis.query, keep_blank_values=True)
+    if (
+        redis.fragment
+        or set(redis_query) - {"ssl_cert_reqs", "ssl_ca_certs"}
+        or any(len(values) != 1 or not values[0] for values in redis_query.values())
+        or not re.fullmatch(r"/[0-9]{1,2}", redis.path)
+    ):
+        invalid.append("PULSEIQ_REDIS_URL")
+    auth_url = environment.get("PULSEIQ_AUTH_DATABASE_URL", "").strip()
+    for name, value, role in (
+        ("PULSEIQ_DATABASE_URL", security.database_url, "pulseiq_app"),
+        ("PULSEIQ_AUTH_DATABASE_URL", auth_url, "pulseiq_auth"),
+    ):
+        if not _valid_runtime_database_url(value, role):
+            invalid.append(name)
+    if not invalid:
+        tenant, auth = urlsplit(security.database_url), urlsplit(auth_url)
+        if (tenant.hostname, tenant.port, tenant.path) != (auth.hostname, auth.port, auth.path):
+            invalid.append("PULSEIQ_AUTH_DATABASE_URL")
+    key_names = ("PULSEIQ_LOGIN_BINDING_KEY_B64", "PULSEIQ_CURSOR_SIGNING_KEY_B64")
+    keys = tuple(_decode_secret(environment.get(name, ""), name, invalid) for name in key_names)
+    for name, key in zip(key_names, keys, strict=True):
+        if not key or key in (security.session_signing_key, security.csrf_key, security.rate_limit_pepper):
+            invalid.append(name)
+    if keys[0] == keys[1]:
+        invalid.extend(key_names)
+    markers = environment.get("PULSEIQ_OIDC_MFA_AMR_VALUES", "").split(",")
+    if not markers or any(not re.fullmatch(r"[a-z0-9:_-]{1,32}", marker) for marker in markers):
+        invalid.append("PULSEIQ_OIDC_MFA_AMR_VALUES")
+    if len(markers) != len(set(markers)):
+        invalid.append("PULSEIQ_OIDC_MFA_AMR_VALUES")
+    method = environment.get("PULSEIQ_OIDC_CLIENT_AUTH_METHOD", "")
+    secret = environment.get("PULSEIQ_OIDC_CLIENT_SECRET", "")
+    if method not in {"none", "client_secret_post"}:
+        invalid.append("PULSEIQ_OIDC_CLIENT_AUTH_METHOD")
+    if (method == "none" and secret) or (method == "client_secret_post" and not secret.strip()) or len(secret) > 4096:
+        invalid.append("PULSEIQ_OIDC_CLIENT_SECRET")
+    bucket = environment.get("PULSEIQ_NORMALIZED_BUCKET", "")
+    region = environment.get("PULSEIQ_AWS_REGION", "")
+    owner = environment.get("PULSEIQ_EXPECTED_BUCKET_OWNER", "")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", bucket):
+        invalid.append("PULSEIQ_NORMALIZED_BUCKET")
+    if not re.fullmatch(r"[a-z]{2}(?:-[a-z]+){1,2}-[1-9]", region):
+        invalid.append("PULSEIQ_AWS_REGION")
+    if not re.fullmatch(r"[0-9]{12}", owner):
+        invalid.append("PULSEIQ_EXPECTED_BUCKET_OWNER")
+    if invalid:
+        raise ProductionConfigurationError(tuple(invalid))
+    return SavedHostConfig(
+        security, auth_url, keys[0], keys[1], frozenset(markers), bucket, region, owner, secret or None
+    )
+
+
+def _valid_runtime_database_url(value: str, role: str) -> bool:
+    if not _valid_postgres_url(value):
+        return False
+    parsed = urlsplit(value)
+    query = parse_qs(parsed.query, keep_blank_values=True)
+    return bool(
+        parsed.username == role
+        and parsed.path not in {"", "/"}
+        and not parsed.fragment
+        and set(query) <= {"sslmode", "sslrootcert", "sslcert", "sslkey", "application_name"}
+        and all(len(values) == 1 and values[0] for values in query.values())
+    )

@@ -1,0 +1,215 @@
+PulseIQ Africa | Demonstration
+Page 1
+ PulseIQ Business Intelligence Report
+Governed decision-support summary for SME, fintech, and portfolio review workflows.
+Demonstration only. Do not use as the sole basis for a significant credit decision.
+Dataset: dataframe:sha256:4e4e39da516977a5d50feaf3b8546aed10936c48a18caa30815c9a619927c190; generated:
+2026-11-04T00:24:10.734932+00:00.
+Dataset Summary
+Metric
+Value
+Definition
+Records processed
+80
+portfolio.records-processed/1.0.0
+Composite data quality
+100.0%
+dataset-quality/1.0.0
+Missing values
+0
+portfolio.missing-values/1.0.0
+Duplicate rows
+0
+portfolio.duplicate-rows/1.0.0
+Total transaction value
+NGN 4,274,182
+portfolio.transaction-value/1.0.0
+Average transaction value
+NGN 53,427
+portfolio.average-transaction-value/1.0.0
+Unique customers
+79
+portfolio.unique-customers/1.0.0
+Non-default outcome share
+91.2%
+portfolio.non-default-outcome-share/1.0.0
+Suspicious records (rules)
+11
+portfolio.suspicious-rule-records/1.0.0
+High-priority rule records
+0
+portfolio.high-priority-rule-records/1.0.0
+Key Insights
+Prediction Model
+The prediction model was not trained in this report session.
+Suspicious Activity
+Issue
+Risk
+Records
+Loan-to-income mismatch
+Low
+8
+High-risk repayment pattern
+Low
+1
+Multiple transactions in short time
+Low
+1
+Unusually high amount
+Medium
+1
+Rule Evidence Coverage
+Ruleset prototype-risk-rules/2.0.0. A not-evaluated result is not a clear result.
+Rule
+Evaluated
+Not evaluated
+Triggered
+Coverage
+Unusually high amount
+80
+0
+1
+100.0%
+Potential duplicate record
+80
+0
+0
+100.0%
+
+PulseIQ Africa | Demonstration
+Page 2
+Rule
+Evaluated
+Not evaluated
+Triggered
+Coverage
+Sudden spending spike
+80
+0
+1
+100.0%
+High-risk repayment pattern
+80
+0
+1
+100.0%
+Loan-to-income mismatch
+80
+0
+8
+100.0%
+Multiple transactions in short time
+80
+0
+1
+100.0%
+High existing debt
+80
+0
+0
+100.0%
+Investigations and outcomes
+Temporary anonymous workspace. Names, observation dates and outcome definitions are user attestations. Snapshots
+may belong to different source versions than the current portfolio summary. A flag change is an observation, not evidence
+that an action caused it. Checksums identify values; this report is not a signed or independently secured audit trail.
+Investigation 14e8621f-2c6f-404e-9c15-23fa6679b45a
+Investigation: 14e8621f-2c6f-404e-9c15-23fa6679b45a
+Current status: In progress
+Original source: Synthetic pilot portfolio
+Original source SHA-256: 943f043f24de075a697e58de2428193751ebf5fc28b3a5b534af951fcf947afc
+Original source row (excluding header): 1
+Ruleset: prototype-risk-rules/2.0.0
+Evidence SHA-256: afe87b8fef922b3984c0f2bb96a7a2607260d88380fba13f98f26102dd805628
+Original captured evidence
+customer_id: CUST-10312
+transaction_id: TXN-200000
+date: 2026-03-29
+segment: Agriculture
+region: Abuja
+business_type: Transport
+employment_status: Self-employed
+income: 138973.0
+loan_amount: 318944.0
+existing_debt: 80433.0
+transaction_amount: 21072.0
+transaction_frequency: 32
+account_age_months: 75
+repayment_history_score: 55.5
+defaulted: 1
+repayment_status: Defaulted
+risk_score: 44.9
+risk_level: Low
+suspicious_category: Loan-to-income mismatch
+
+PulseIQ Africa | Demonstration
+Page 3
+rule_unusually_high_amount_status: clear
+rule_duplicate_record_status: clear
+rule_spending_spike_status: clear
+rule_repayment_pattern_status: clear
+rule_loan_to_income_status: triggered
+rule_rapid_transactions_status: clear
+rule_debt_to_income_status: clear
+anomaly_notes: Loan-to-income mismatch
+rule_version: prototype-risk-rules/2.0.0
+rules_evaluated_count: 7
+rules_not_evaluated_count: 0
+not_evaluated_rule_ids:
+rule_coverage_status: full
+is_suspicious: True
+anomaly_score: 45.8
+Action 1: Created
+Recorded at (UTC): 2026-11-01T12:00:00+00:00
+Status: Open
+Responsible person (unverified label): Reviewer A
+Due date: Not set
+Reason: Inspect source evidence before follow-up
+Disposition: Not set
+Action 2: Action recorded
+Recorded at (UTC): 2026-11-02T12:00:00+00:00
+Status: In progress
+Responsible person (unverified label): Reviewer A
+Due date: Not set
+Reason: Requested independent verification of source outcome
+Disposition: Not set
+Follow-up observation 1
+Captured at (UTC): 2026-11-03T12:00:00+00:00
+Linked action ordinal: 2
+Attested observation date: 2026-11-03
+Declared minimum follow-up days: 1
+Confirmed definition: Source-authoritative defaulted flag: 0 absent; 1 present. Observational comparison only.
+Reason: Reviewed the matching transaction in the updated synthetic extract
+Original defaulted flag: 1
+Observed defaulted flag: 0
+Follow-up source SHA-256: 5ad178a6b864a29958e490677e72ec28947004253d2756e4bd3e9b21888da0c0
+
+PulseIQ Africa | Demonstration
+Page 4
+Follow-up source row: 1
+Follow-up evidence SHA-256: e3d9e303c5a68a07bef99caa82128a21c851f7a24f3ae6040e1e747e5506721b
+Follow-up captured evidence
+customer_id: CUST-10312
+transaction_id: TXN-200000
+date: 2026-03-29
+segment: Agriculture
+region: Abuja
+business_type: Transport
+employment_status: Self-employed
+income: 138973.0
+loan_amount: 318944.0
+existing_debt: 80433.0
+transaction_amount: 21072.0
+transaction_frequency: 32
+account_age_months: 75
+repayment_history_score: 55.5
+defaulted: 0
+repayment_status: Repaid
+risk_score: 44.9
+risk_level: Medium
+suspicious_category: Loan-to-income mismatch
+Recommendations
+- Resolve blocking metric and dataset issues before relying on dependent analysis.
+- Review versioned rule evidence and preserve reviewer dispositions.
+- Confirm metric definitions, currency, period, and source version before sharing.
+- Use the model as decision support, not as the only approval rule.
+Generated by PulseIQ Africa. Demonstration only.

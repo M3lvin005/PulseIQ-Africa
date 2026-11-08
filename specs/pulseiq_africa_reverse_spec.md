@@ -2,6 +2,8 @@
 
 ## Document status
 
+> Historical snapshot of `04b1005`, not the current implementation. See [the current baseline](../docs/planning/current_baseline.md) and [delivery history](../docs/planning/implementation_status.md) before treating an observed defect or missing component below as outstanding work.
+
 - Status: planning baseline
 - Scope: commit `04b1005` on branch `master`
 - Evidence date: 2026-08-25

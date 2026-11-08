@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark"><title>Saved investigations · PulseIQ Africa</title>
+<style nonce="__NONCE__">__CSS__</style></head><body>
+<a class="skip" href="#main">Skip to investigations</a>
+<header><strong>PulseIQ Africa</strong><nav aria-label="Workspace navigation"><a href="/workspace">Workspaces</a> <a id="all-cases" href="#">Investigations</a></nav></header>
+<main id="main"><h1 id="heading" tabindex="-1">Saved investigations</h1>
+<p>Review original evidence, record follow-up work, and preserve the decisions made by your team.</p>
+<div class="toolbar"><button id="refresh" type="button">Refresh</button><p id="status" role="status" aria-live="polite"></p></div>
+<p id="error" role="alert" hidden></p>
+<section id="case-list" aria-labelledby="list-heading"><h2 id="list-heading">Recent investigations</h2>
+<p id="empty" hidden>No investigations have been saved in this workspace. Start one from a finding in quality review.</p>
+<ol id="cases" class="case-cards"></ol><button id="more-cases" type="button" hidden>Load more investigations</button></section>
+<section id="create" aria-labelledby="create-heading" hidden><h2 id="create-heading">Start an investigation</h2>
+<p id="source-summary"></p><p>The original finding will be captured unchanged. You will be the initial responsible person.</p>
+<form id="create-form"><fieldset id="create-fields"><legend>Investigation details</legend>
+<label for="create-reason">Reason (one line)</label><input id="create-reason" minlength="10" maxlength="1000" required aria-describedby="reason-help">
+<p id="reason-help">Explain why this finding needs follow-up in 10–1,000 characters. Leave out personal and account details.</p>
+<label for="create-due">Due date (optional)</label><input id="create-due" type="date">
+<button type="submit">Create investigation</button></fieldset></form></section>
+<section id="case-detail" aria-labelledby="detail-heading" hidden><h2 id="detail-heading">Investigation</h2>
+<dl id="facts" class="summary"></dl><p>Resolving this investigation records a human disposition. It does not change source records, waive quality blocks, or activate data.</p>
+__OUTCOME_LINK__
+<nav class="section-links" aria-label="Investigation sections"><a href="#evidence">Evidence</a><a href="#action-section">Record action</a><a href="#history">History</a></nav>
+<section id="evidence" aria-labelledby="evidence-heading"><h3 id="evidence-heading">Original evidence</h3><p id="finding"></p><dl id="source-facts"></dl>
+<a id="quality-link" href="#">Open source quality review</a><details><summary>Evidence references</summary><pre id="references"></pre></details></section>
+<section id="action-section" aria-labelledby="action-heading"><h3 id="action-heading">Record action</h3>
+<p id="permission-note" hidden>No action is currently available for your role or this investigation's state.</p>
+<form id="action-form"><fieldset id="action-fields"><legend>Follow-up action</legend>
+<label for="action">Action</label><select id="action" required></select>
+<div id="assignment" hidden><label for="assignee">Responsible person</label><select id="assignee"></select>
+<button id="more-assignees" type="button" hidden>Load more team members</button>
+<label for="due">Due date (optional)</label><input id="due" type="date"></div>
+<div id="resolution" hidden><label for="disposition">Disposition</label><select id="disposition">
+<option value="">Choose a disposition</option><option value="follow_up_completed">Follow-up completed</option>
+<option value="data_correction_requested">Data correction requested</option><option value="no_action_required">No action required</option></select></div>
+<label for="action-reason">Action or reason (one line)</label><input id="action-reason" minlength="10" maxlength="1000" required>
+<p>Reopening assigns you responsibility and clears the old due date. Resolution requires an independent reviewer.</p>
+<button type="submit">Record action</button></fieldset></form></section>
+<section id="history" aria-labelledby="history-heading"><h3 id="history-heading">Recorded history</h3>
+<ol id="events" class="event-list"></ol><button id="more-events" type="button" hidden>Load more history</button></section></section>
+<section id="uncertain" hidden aria-labelledby="uncertain-heading"><h2 id="uncertain-heading">Confirm the last request</h2>
+<p>The result is not confirmed. Keep this page open and retry the same request before recording another action.</p>
+<button id="retry" type="button">Retry the same request</button></section>
+<p><a id="sign-in" href="/auth/sign-in" target="_blank" rel="noopener">Sign in again in another tab</a>. Use the original account when confirming an unconfirmed request.</p>
+</main><script id="config" type="application/json" nonce="__NONCE__">__CONFIG__</script>
+<script nonce="__NONCE__">__SCRIPT__</script></body></html>

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Quality review · PulseIQ Africa</title>
+  <style nonce="__NONCE__">__CSS__</style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to quality evidence</a>
+  <header><strong>PulseIQ Africa</strong><span>Quality review</span></header>
+  <main id="main">
+    <div class="heading"><div><p class="eyebrow">Evidence workspace</p><h1>Review the evidence.</h1>
+    <p>Check the original validation and record a human acknowledgement where policy permits.</p></div>
+    <button id="refresh" type="button">Refresh evidence</button></div>
+    <p id="status" role="status" aria-live="polite">Loading validation evidence…</p>
+    <p id="error" role="alert" hidden></p>
+    <noscript>This review requires JavaScript to read the authenticated evidence API.</noscript>
+    <div id="evidence" hidden>
+      <section aria-labelledby="provenance-title"><h2 id="provenance-title">Original validation</h2>
+        <p>This evidence is immutable. Acknowledgements do not repair data or change capability gates.</p>
+        <dl id="provenance"></dl>
+        <h3>Six quality dimensions</h3><ul id="dimensions" class="scores"></ul>
+        <h3>Original capability readiness</h3><ul id="capabilities"></ul>
+      </section>
+      <section aria-labelledby="effective-title"><h2 id="effective-title">Current warning state</h2>
+        <p id="evaluated"></p><dl id="summary" class="summary"></dl>
+        <p>“Warnings acknowledged” records a temporary human acknowledgement. Blocking issues remain blocking.
+        Activation requires its separate policy checks.</p>
+      </section>
+      <section aria-labelledby="issues-title"><h2 id="issues-title">Validation issues</h2>
+        <div class="table-scroll" role="region" aria-label="Validation issue table" tabindex="0">
+          <table><caption>Original issues, 25 per page</caption>
+            <thead><tr><th scope="col">Issue</th><th scope="col">Severity</th><th scope="col">Finding</th><th scope="col">Review</th></tr></thead>
+            <tbody id="issues"></tbody>
+          </table>
+        </div>
+        <div class="paging"><button id="previous" type="button" disabled>Previous issues</button>
+          <span id="page-label"></span><button id="next" type="button" disabled>Next issues</button></div>
+      </section>
+      <section id="detail" aria-labelledby="detail-title" hidden>
+        <h2 id="detail-title" tabindex="-1">Issue detail</h2><p id="finding"></p><dl id="issue-facts"></dl>
+        <h3>Recovery</h3><p id="recovery"></p>
+        <a id="investigate" hidden href="#">Start an investigation from this finding</a>
+        <form id="acknowledge" hidden>
+          <fieldset id="ack-fields"><legend>Acknowledge this warning</legend>
+            <p id="ack-help">This does not fix source records. The warning becomes visible again at expiry.
+            Use a reason of 10–1,000 characters. Server policy requires expiry between 15 minutes and 90 days.</p>
+            <label for="reason">Reason</label>
+            <textarea id="reason" name="reason" minlength="10" maxlength="1000" required aria-describedby="ack-help form-error"></textarea>
+            <label for="expiry">Expiry (UTC)</label>
+            <input id="expiry" name="expiry" type="datetime-local" step="60" required aria-describedby="ack-help form-error">
+          </fieldset>
+          <p id="form-error" role="alert" hidden></p>
+          <button id="submit" type="submit">Record acknowledgement</button>
+          <p id="retry-help" hidden>The result is uncertain. Retry sends the exact original request with the same key.
+          Keep this page open until the result is confirmed.</p>
+        </form>
+        <p id="not-permitted"></p>
+        <h3>Acknowledgement history</h3><p id="history-status" role="status"></p><ol id="history"></ol>
+        <button id="more-history" type="button" hidden>More history</button>
+      </section>
+    </div>
+  </main>
+  <script nonce="__NONCE__">const config = __CONFIG__;
+__SCRIPT__</script>
+</body>
+</html>

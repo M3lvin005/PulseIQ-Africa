@@ -237,6 +237,7 @@ class OidcLoginRepository(Protocol):
         session: SessionRecord,
         event: AuthenticationEvent,
         *,
+        identity: OidcVerifiedIdentity,
         expected_revision: int,
     ) -> None: ...
 
@@ -306,6 +307,8 @@ class OidcLoginService:
                 "nonce": nonce,
                 "redirect_uri": self._policy.redirect_uri,
                 "response_type": "code",
+                "response_mode": "query",
+                "max_age": str(int(self._policy.maximum_auth_age.total_seconds())),
                 "scope": " ".join(self._policy.scopes),
                 "state": state,
             }
@@ -315,6 +318,17 @@ class OidcLoginService:
             transaction_id=transaction.transaction_id,
             expires_at=transaction.expires_at,
         )
+
+    def cancel(self, *, state: str, request_id: str) -> None:
+        """Consume a browser-bound provider denial without retaining provider text."""
+        now = self._clock()
+        _require_aware(now, "Current time")
+        _require_bounded(state, "OIDC state", 512)
+        _require_bounded(request_id, "Authentication request ID", 256)
+        transaction = self._repository.find_pending(state_digest=_sha256(state), active_at=now)
+        if transaction is None:
+            raise OidcLoginError()
+        self._fail(transaction, now=now, request_id=request_id, reason_code="provider_cancelled")
 
     def complete(self, *, state: str, authorization_code: str, request_id: str) -> OidcLoginResult:
         now = self._clock()
@@ -338,6 +352,20 @@ class OidcLoginService:
             self._fail(transaction, now=now, request_id=request_id, reason_code=exc.code)
             raise OidcLoginError() from exc
 
+        # Provider exchange may take time. Re-evaluate validity at completion,
+        # rather than issuing a session using the pre-exchange clock snapshot.
+        now = self._clock()
+        _require_aware(now, "Current time")
+        if now >= transaction.expires_at:
+            self._fail(
+                transaction,
+                now=transaction.expires_at,
+                request_id=request_id,
+                reason_code="login_transaction_expired",
+            )
+            raise OidcLoginError()
+        if now < transaction.created_at:
+            raise OidcLoginError("clock_invalid")
         failure = self._validate_identity(identity, transaction=transaction, now=now)
         if failure is not None:
             self._fail(transaction, now=now, request_id=request_id, reason_code=failure)
@@ -387,7 +415,9 @@ class OidcLoginService:
             actor_id=actor_id,
             session_id=session_id,
         )
-        self._repository.complete_login(consumed, session, event, expected_revision=transaction.revision)
+        self._repository.complete_login(
+            consumed, session, event, identity=identity, expected_revision=transaction.revision
+        )
         return OidcLoginResult(actor, session, browser_session, event)
 
     def _validate_identity(
@@ -477,8 +507,11 @@ class InMemoryOidcLoginRepository:
         session: SessionRecord,
         event: AuthenticationEvent,
         *,
+        identity: OidcVerifiedIdentity,
         expected_revision: int,
     ) -> None:
+        if self.resolve_actor(issuer=identity.issuer, subject=identity.subject) != session.actor_id:
+            raise OidcLoginError("identity_not_provisioned")
         current = self._transactions.get(transaction.state_digest)
         if (
             current is None

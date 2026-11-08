@@ -22,6 +22,7 @@ from .semantic_mapping import (
     SemanticMappingSuggestion,
     suggest_semantic_mappings,
 )
+from .xlsx import ingest_xlsx, workbook_sheet_names
 
 __all__ = [
     "DEFAULT_UPLOAD_POLICY",
@@ -38,6 +39,8 @@ __all__ = [
     "UploadPolicy",
     "UploadRejected",
     "ingest_csv",
+    "ingest_xlsx",
     "normalize_csv_to_parquet",
     "suggest_semantic_mappings",
+    "workbook_sheet_names",
 ]

@@ -32,6 +32,9 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.DATASET_UPLOAD,
             Permission.DATASET_MANAGE,
             Permission.QUALITY_OVERRIDE,
+            Permission.CASE_VIEW,
+            Permission.CASE_CREATE,
+            Permission.CASE_ACT,
         }
     ),
     Role.ANALYST: frozenset(
@@ -40,6 +43,9 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.DATASET_VIEW,
             Permission.PORTFOLIO_ANALYZE,
             Permission.MODEL_TRAIN,
+            Permission.CASE_VIEW,
+            Permission.CASE_CREATE,
+            Permission.CASE_ACT,
             Permission.REPORT_VIEW,
             Permission.REPORT_GENERATE,
             Permission.ASSISTANT_QUERY,
@@ -51,6 +57,11 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.DATASET_VIEW,
             Permission.PORTFOLIO_ANALYZE,
             Permission.RISK_REVIEW,
+            Permission.CASE_VIEW,
+            Permission.CASE_CREATE,
+            Permission.CASE_ASSIGN,
+            Permission.CASE_ACT,
+            Permission.CASE_RESOLVE,
             Permission.REPORT_VIEW,
             Permission.REPORT_GENERATE,
             Permission.ASSISTANT_QUERY,
@@ -62,6 +73,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.DATASET_VIEW,
             Permission.MODEL_APPROVE,
             Permission.DECISION_APPROVE,
+            Permission.CASE_VIEW,
+            Permission.CASE_RESOLVE,
             Permission.REPORT_VIEW,
             Permission.REPORT_DELIVER,
             Permission.AUDIT_VIEW,
@@ -72,6 +85,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.WORKSPACE_VIEW,
             Permission.REPORT_VIEW,
             Permission.AUDIT_VIEW,
+            Permission.CASE_VIEW,
         }
     ),
     Role.READ_ONLY: frozenset(

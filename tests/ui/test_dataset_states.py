@@ -12,6 +12,23 @@ from pulseiq.data import load_demo_data
 APP_PATH = Path(__file__).resolve().parents[2] / "app.py"
 
 
+def test_temporary_workspace_reset_drops_data_without_affecting_another_session() -> None:
+    first = AppTest.from_file(APP_PATH, default_timeout=15).run()
+    second = AppTest.from_file(APP_PATH, default_timeout=15).run()
+    next(button for button in first.button if button.label == "Load demo dataset").click().run()
+    assert first.session_state["data"] is not None
+    assert second.session_state["data"] is None
+    first.session_state["model_bundle"] = "session model sentinel"
+    first.session_state["private_filter"] = "session-only value"
+    next(button for button in first.button if button.label == "Clear workspace").click().run()
+    assert not first.exception
+    assert first.session_state["data"] is None
+    assert first.session_state["model_bundle"] is None
+    assert "private_filter" not in first.session_state
+    assert first.session_state["workspace_page"] == "Home"
+    assert second.session_state["data"] is None
+
+
 def test_home_upload_call_to_action_changes_the_workspace_page() -> None:
     app = AppTest.from_file(APP_PATH, default_timeout=10)
 
@@ -108,7 +125,7 @@ def test_anomaly_page_blocks_rules_when_evidence_fields_are_missing() -> None:
 
     assert not app.exception
     assert any("risk rule evaluation is blocked" in message.value.lower() for message in app.error)
-    assert not app.download_button
+    assert all(button.label == "Download current dataset" for button in app.download_button)
 
 
 def test_anomaly_page_exposes_a_filterable_human_review_queue() -> None:

@@ -111,6 +111,7 @@ def ingest_csv(
     policy: UploadPolicy = DEFAULT_UPLOAD_POLICY,
     preserve_lexical_values: bool = False,
     privacy_policy: PrivacyPolicy | None = None,
+    delimiter: str | None = None,
 ) -> IngestedDataset:
     """Validate and parse one CSV without exposing parser internals to callers."""
 
@@ -135,7 +136,14 @@ def ingest_csv(
         )
 
     text, encoding = _decode(payload)
-    delimiter = _detect_delimiter(text, policy)
+    if delimiter is None:
+        delimiter = _detect_delimiter(text, policy)
+    elif delimiter not in policy.allowed_delimiters:
+        _reject(
+            UploadErrorCode.UNSUPPORTED_DELIMITER,
+            "The explicit CSV delimiter is not supported.",
+            "Use an allowed delimiter for this import policy.",
+        )
     mappings = _read_headers(text, delimiter, policy)
 
     try:
