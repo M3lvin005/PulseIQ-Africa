@@ -1,0 +1,46 @@
+[
+  {
+    "connection_id": "00000000-0000-4000-8000-000000001001",
+    "organization_id": "00000000-0000-0000-0000-0000000007d1",
+    "workspace_id": "00000000-0000-0000-0000-0000000007d2",
+    "actor_id": "00000000-0000-0000-0000-0000000003e9",
+    "dataset_id": "00000000-0000-4000-8000-000000002001",
+    "label": "Sales worksheet",
+    "kind": "sheets",
+    "interval_minutes": 60,
+    "key_columns": ["Transaction ID"],
+    "secret_ref": "PULSEIQ_SOURCE_SHEETS_TOKEN",
+    "options": {"spreadsheet_id": "REPLACE_SPREADSHEET_ID", "range": "Sales!A1:Z50001"}
+  },
+  {
+    "connection_id": "00000000-0000-4000-8000-000000001002",
+    "organization_id": "00000000-0000-0000-0000-0000000007d1",
+    "workspace_id": "00000000-0000-0000-0000-0000000007d2",
+    "actor_id": "00000000-0000-0000-0000-0000000003e9",
+    "dataset_id": "00000000-0000-4000-8000-000000002002",
+    "label": "Operations read-only view",
+    "kind": "postgres",
+    "interval_minutes": 60,
+    "key_columns": ["record_id"],
+    "secret_ref": "PULSEIQ_SOURCE_DATABASE_PASSWORD",
+    "options": {
+      "host": "db.example.com", "hostaddr": "192.0.2.10", "port": 5432,
+      "database": "business", "user": "pulseiq_reader", "schema": "reporting",
+      "table": "approved_operations", "columns": ["record_id", "amount", "occurred_at"],
+      "ca_file": "/run/secrets/provider-ca.crt"
+    }
+  },
+  {
+    "connection_id": "00000000-0000-4000-8000-000000001003",
+    "organization_id": "00000000-0000-0000-0000-0000000007d1",
+    "workspace_id": "00000000-0000-0000-0000-0000000007d2",
+    "actor_id": "00000000-0000-0000-0000-0000000003e9",
+    "dataset_id": "00000000-0000-4000-8000-000000002003",
+    "label": "Inventory API snapshot",
+    "kind": "https_json",
+    "interval_minutes": 60,
+    "key_columns": ["sku"],
+    "secret_ref": "PULSEIQ_SOURCE_API_TOKEN",
+    "options": {"url": "https://api.example.com/inventory-snapshot", "columns": ["sku", "quantity", "location"]}
+  }
+]

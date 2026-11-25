@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from uuid import UUID
 
 from psycopg import Connection
@@ -15,6 +15,7 @@ from .cases import (
     CaseDisposition,
     CaseError,
     CaseEvent,
+    CaseFilters,
     CaseListEntry,
     CaseScope,
     CaseStatus,
@@ -28,6 +29,18 @@ from .postgres import PostgresRequestRepository
 
 class PostgresCaseRepository(PostgresRequestRepository):
     def list_cases(self, scope: CaseScope, *, after: str | None, limit: int) -> tuple[CaseListEntry, ...]:
+        return self.search_cases(
+            scope,
+            filters=CaseFilters(),
+            actor_id="00000000-0000-0000-0000-000000000000",
+            today=date(2000, 1, 1),
+            after=after,
+            limit=limit,
+        )
+
+    def search_cases(
+        self, scope: CaseScope, *, filters: CaseFilters, actor_id: str, today: date, after: str | None, limit: int
+    ) -> tuple[CaseListEntry, ...]:
         self._require_scope(scope.organization_id, scope.workspace_id)
         before_time, before_id = None, None
         if after is not None:
@@ -47,9 +60,42 @@ class PostgresCaseRepository(PostgresRequestRepository):
                    LEFT JOIN pulseiq.memberships m ON m.actor_id=e.owner_actor_id
                      AND m.organization_id=c.organization_id AND m.workspace_id=c.workspace_id AND m.status='active'
                    WHERE c.organization_id=%s AND c.workspace_id=%s
+                     AND (%s='all' OR e.owner_actor_id=%s::uuid)
+                     AND (%s='all' OR (%s='active' AND e.status<>'resolved') OR e.status=%s)
+                     AND (%s='all' OR (e.status<>'resolved' AND (
+                         (%s='overdue' AND e.due_date<%s::date) OR
+                         (%s='today' AND e.due_date=%s::date) OR
+                         (%s='week' AND e.due_date BETWEEN %s::date AND %s::date) OR
+                         (%s='undated' AND e.due_date IS NULL))))
+                     AND (%s='' OR position(lower(%s) in lower(concat_ws(' ',c.case_id::text,
+                         COALESCE(m.case_label,'Former member'),
+                         COALESCE(c.evidence_json::jsonb#>>'{issue,issue,message}','Validation finding'))))>0)
                      AND (%s::timestamptz IS NULL OR (c.created_at,c.case_id)<(%s::timestamptz,%s::uuid))
                    ORDER BY c.created_at DESC,c.case_id DESC LIMIT %s""",
-                (scope.organization_id, scope.workspace_id, before_time, before_time, before_id, limit),
+                (
+                    scope.organization_id,
+                    scope.workspace_id,
+                    filters.owner,
+                    actor_id,
+                    filters.status,
+                    filters.status,
+                    filters.status,
+                    filters.due,
+                    filters.due,
+                    today,
+                    filters.due,
+                    today,
+                    filters.due,
+                    today,
+                    today + timedelta(days=6),
+                    filters.due,
+                    filters.query,
+                    filters.query,
+                    before_time,
+                    before_time,
+                    before_id,
+                    limit,
+                ),
                 prepare=True,
             ).fetchall()
         return tuple(

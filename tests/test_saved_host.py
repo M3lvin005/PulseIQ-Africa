@@ -176,16 +176,15 @@ def test_runtime_schema_requires_every_critical_table_and_forced_rls(safe_rls: b
             yield self
 
         def execute(self, *args: Any) -> Any:
+            if len(args) > 1:
+                self.tables = args[1][0]
             return self
 
         def fetchone(self) -> Any:
             return ("pulseiq_app", "pulseiq_app", *([False] * 9))
 
         def fetchall(self) -> Any:
-            return [
-                (name, True, safe_rls, True, True)
-                for name in ("workspaces", "memberships", "sessions", "dataset_activations", "dataset_active_pointers")
-            ]
+            return [(name, True, safe_rls, True, True) for name in self.tables]
 
     if safe_rls:
         verify_runtime_role(Pool(), "pulseiq_app")  # type: ignore[arg-type]
@@ -353,6 +352,12 @@ def test_real_composition_registers_outcome_routes_before_case_catchall(has_stor
     matches = [route for route in portal.routes if route.matches(scope)[0] == Match.FULL]
     assert len(matches) == (3 if has_storage else 2)  # outcomes/case catchall/quality catchall
     assert ("/outcomes" in matches[0].path) is has_storage
+    scope["path"] = (
+        "/api/v1/organizations/11111111-1111-4111-8111-111111111111"
+        "/workspaces/22222222-2222-4222-8222-222222222222/connections/review"
+    )
+    matches = [route for route in portal.routes if route.matches(scope)[0] == Match.FULL]
+    assert "/connections/" in matches[0].path
 
 
 def test_s3_client_creation_failure_closes_both_pools_and_redis(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from importlib.resources import files
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -26,15 +27,21 @@ from pulseiq.activation_api import create_activation_application, postgres_activ
 from pulseiq.auth_api import LoginBrowserBinding, create_auth_application
 from pulseiq.case_api import create_case_application, postgres_case_services
 from pulseiq.datasets.s3_normalization import S3DatasetNormalizationStorage
+from pulseiq.datasets.s3_storage import S3QuarantineObjectStore
 from pulseiq.http_security import HttpSecurityPolicy, create_csp_nonce, security_headers
 from pulseiq.identity import BrowserSessionCodec, OidcLoginService
 from pulseiq.identity.oidc_postgres import PostgresOidcLoginRepository
 from pulseiq.identity.oidc_verifier import OidcHttpsTransport, Rs256OidcTokenVerifier
+from pulseiq.intake_api import create_intake_application, postgres_intake_services
+from pulseiq.logout_api import create_logout_application, postgres_logout_services
 from pulseiq.portal import create_portal_application
 from pulseiq.production_config import SavedHostConfig
 from pulseiq.quality_api import EvidenceCursorCodec, create_quality_application, postgres_quality_services
 from pulseiq.rate_limit import RateLimitService, RedisRateLimitStore
+from pulseiq.recurring_api import create_recurring_application
+from pulseiq.saved_analysis_api import create_saved_analysis_application, postgres_saved_analysis_services
 from pulseiq.saved_outcome_api import create_saved_outcome_application, postgres_outcome_services
+from pulseiq.saved_report_api import create_saved_report_application, postgres_saved_report_services
 from pulseiq.workspace_api import create_workspace_application, postgres_workspace_services
 
 Pool = ConnectionPool[Connection[TupleRow]]
@@ -57,12 +64,38 @@ class SavedHostStartupError(RuntimeError):
         super().__init__("Saved workspace service could not start safely.")
 
 
+def _saved_entry(security: HttpSecurityPolicy) -> HTMLResponse:
+    nonce = create_csp_nonce()
+    assets = files("pulseiq").joinpath("assets")
+    css = assets.joinpath("quality", "review.css").read_text(encoding="utf-8")
+    logo = assets.joinpath("brand", "symbol.svg").read_text(encoding="utf-8")
+    return HTMLResponse(
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="color-scheme" content="light dark"><title>Saved workspaces · PulseIQ Africa</title>'
+        f'<style nonce="{nonce}">{css}.entry-brand svg{{width:32px;height:32px}}</style>'
+        '</head><body><a class="skip" href="#main">Skip to sign-in</a>'
+        f'<header><span class="entry-brand" aria-hidden="true">{logo}</span><strong>PulseIQ Africa</strong>'
+        '<span>Optional saved workspace</span></header><main id="main"><h1>Pick up where you left off</h1>'
+        "<p>Sign in to return to your provisioned workspace, selected data versions and team investigations.</p>"
+        '<section aria-labelledby="choice"><h2 id="choice">You choose what to save</h2>'
+        "<p>Signing in does not transfer or save data from a temporary session. "
+        "Saving requires a separate explicit upload and review.</p>"
+        '<form method="post" action="/auth/login"><button type="submit">Continue to secure sign-in</button></form>'
+        '<p><a href="/workspace">Already signed in? Open your workspaces</a></p></section>'
+        "<p>Temporary analysis remains available without an account. Saved records follow the workspace retention "
+        "policy; signing out does not delete them.</p></main></body></html>",
+        headers=security_headers(security, csp_nonce=nonce),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class SavedHostResources:
     tenant_pool: Pool = field(repr=False)
     auth_pool: Pool = field(repr=False)
     redis: Any = field(repr=False)
     storage: S3DatasetNormalizationStorage | None = field(default=None, repr=False)
+    signer: S3QuarantineObjectStore | None = field(default=None, repr=False)
 
 
 def verify_runtime_role(pool: Pool, expected: str) -> None:
@@ -81,7 +114,29 @@ def verify_runtime_role(pool: Pool, expected: str) -> None:
         required = (
             ("oidc_identity_bindings", "oidc_login_transactions", "authentication_events", "sessions")
             if expected == "pulseiq_auth"
-            else ("workspaces", "memberships", "sessions", "dataset_activations", "dataset_active_pointers")
+            else (
+                "workspaces",
+                "memberships",
+                "sessions",
+                "datasets",
+                "dataset_versions",
+                "import_jobs",
+                "dataset_artifacts",
+                "dataset_artifact_fields",
+                "schema_mapping_versions",
+                "schema_mapping_fields",
+                "validation_runs",
+                "validation_issues",
+                "validation_capability_results",
+                "saved_cases",
+                "case_events",
+                "saved_outcomes",
+                "saved_reports",
+                "recurring_sources",
+                "recurring_runs",
+                "dataset_activations",
+                "dataset_active_pointers",
+            )
         )
         rows = connection.execute(
             """SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity,
@@ -98,7 +153,9 @@ def verify_runtime_role(pool: Pool, expected: str) -> None:
 
 
 @contextmanager
-def open_saved_host_resources(config: SavedHostConfig) -> Iterator[SavedHostResources]:
+def open_saved_host_resources(
+    config: SavedHostConfig, *, object_client_factory: Callable[[SavedHostConfig], Any] | None = None
+) -> Iterator[SavedHostResources]:
     """Dedicated pools, bounded readiness and cleanup even on partial startup."""
     try:
         with ExitStack() as cleanup:
@@ -135,17 +192,23 @@ def open_saved_host_resources(config: SavedHostConfig) -> Iterator[SavedHostReso
             cleanup.callback(client.close)
             if client.ping() is not True:
                 raise SavedHostStartupError()
-            s3 = boto3.Session().client(
-                "s3",
-                region_name=config.aws_region,
-                config=Config(
-                    connect_timeout=5,
-                    read_timeout=5,
-                    max_pool_connections=8,
-                    retries={"mode": "standard", "total_max_attempts": 2},
-                    ignore_configured_endpoint_urls=True,
-                    proxies={},
-                ),
+            s3 = (
+                object_client_factory(config)
+                if object_client_factory
+                else boto3.Session().client(
+                    "s3",
+                    region_name=config.aws_region,
+                    config=Config(
+                        connect_timeout=5,
+                        read_timeout=5,
+                        max_pool_connections=8,
+                        retries={"mode": "standard", "total_max_attempts": 2},
+                        ignore_configured_endpoint_urls=True,
+                        proxies={},
+                        signature_version="s3v4",
+                        s3={"addressing_style": "virtual", "us_east_1_regional_endpoint": "regional"},
+                    ),
+                )
             )
             cleanup.callback(s3.close)
             storage = S3DatasetNormalizationStorage(
@@ -155,13 +218,23 @@ def open_saved_host_resources(config: SavedHostConfig) -> Iterator[SavedHostReso
                 expected_bucket_owner=config.expected_bucket_owner,
                 maximum_parquet_bytes=32 * 1024 * 1024,
             )
-            yield SavedHostResources(pools[0], pools[1], client, storage)
+            signer = S3QuarantineObjectStore(
+                s3,
+                bucket=config.security.quarantine_bucket,
+                expected_bucket_owner=config.expected_bucket_owner,
+                clock=lambda: datetime.now(UTC),
+            )
+            yield SavedHostResources(pools[0], pools[1], client, storage, signer)
     except Exception:
         raise SavedHostStartupError() from None
 
 
 def compose_saved_portal(
-    config: SavedHostConfig, resources: SavedHostResources, clock: Callable[[], datetime]
+    config: SavedHostConfig,
+    resources: SavedHostResources,
+    clock: Callable[[], datetime],
+    *,
+    upload_origin: str | None = None,
 ) -> Starlette:
     security_config = config.security
     sessions = BrowserSessionCodec(
@@ -200,6 +273,11 @@ def compose_saved_portal(
             cursors=cursors,
             cases_enabled=True,
             activation_enabled=True,
+            analysis_enabled=resources.storage is not None,
+            logout_enabled=True,
+            intake_enabled=resources.signer is not None,
+            reports_enabled=resources.storage is not None,
+            connections_enabled=True,
             **shared,
         ),
         quality=create_quality_application(
@@ -225,6 +303,42 @@ def compose_saved_portal(
         activation=create_activation_application(
             services=postgres_activation_services(resources.tenant_pool, clock=clock), **shared
         ),
+        logout=create_logout_application(
+            services=postgres_logout_services(resources.tenant_pool, clock=clock), **shared
+        ),
+        analysis=(
+            create_saved_analysis_application(
+                services=postgres_saved_analysis_services(resources.tenant_pool, resources.storage, clock=clock),
+                reports_enabled=True,
+                **shared,
+            )
+            if resources.storage is not None
+            else None
+        ),
+        intake=(
+            create_intake_application(
+                services=postgres_intake_services(
+                    resources.tenant_pool,
+                    signer=resources.signer,
+                    filename_binding_key=config.filename_binding_key,
+                    clock=clock,
+                ),
+                upload_origin=upload_origin
+                or f"https://{security_config.quarantine_bucket}.s3.{config.aws_region}.amazonaws.com",
+                **shared,
+            )
+            if resources.signer is not None
+            else None
+        ),
+        reports=(
+            create_saved_report_application(
+                services=postgres_saved_report_services(resources.tenant_pool, resources.storage, clock=clock),
+                **shared,
+            )
+            if resources.storage is not None
+            else None
+        ),
+        recurring=create_recurring_application(pool=resources.tenant_pool, **shared),
     )
 
 
@@ -293,17 +407,7 @@ class SavedHost:
             elif scope["type"] == "websocket":
                 await send({"type": "websocket.close", "code": 1013})
         elif scope["type"] == "http" and scope.get("path") == "/saved":
-            await HTMLResponse(
-                '<!doctype html><html lang="en"><meta charset="utf-8">'
-                '<meta name="viewport" content="width=device-width, initial-scale=1">'
-                "<title>Saved workspaces · PulseIQ Africa</title><main><h1>Saved workspaces</h1>"
-                "<p>Sign in to return to your provisioned workspace.</p>"
-                "<p>Signing in does not transfer or save data from a temporary session. "
-                "Saving requires a separate explicit action.</p>"
-                '<form method="post" action="/auth/login"><button type="submit">'
-                "Continue to secure sign-in</button></form></main></html>",
-                headers=security_headers(self._security, csp_nonce=create_csp_nonce()),
-            )(scope, receive, send)
+            await _saved_entry(self._security)(scope, receive, send)
         else:
             await self._portal(scope, receive, send)
 

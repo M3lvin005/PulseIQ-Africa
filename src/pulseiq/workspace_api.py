@@ -93,6 +93,10 @@ def create_workspace_application(
     cases_enabled: bool = False,
     activation_enabled: bool = False,
     analysis_enabled: bool = False,
+    logout_enabled: bool = False,
+    intake_enabled: bool = False,
+    reports_enabled: bool = False,
+    connections_enabled: bool = False,
 ) -> Starlette:
     async def handle(request: Request[Any]) -> HTMLResponse:
         nonce, request_id = create_csp_nonce(), str(uuid4())
@@ -160,6 +164,32 @@ def create_workspace_application(
                                     f"{membership.workspace_id}/cases/review"
                                 )
                                 body += f'<a class="action" href="{case_href}">Open investigations</a>'
+                            if logout_enabled:
+                                logout_href = (
+                                    f"/api/v1/organizations/{UUID(membership.organization_id)}/workspaces/"
+                                    f"{UUID(membership.workspace_id)}/logout"
+                                )
+                                body += f' <a href="{logout_href}">Sign out of this session</a>'
+                            if intake_enabled and directory.can(actor, membership, Permission.DATASET_UPLOAD):
+                                intake_href = (
+                                    f"/api/v1/organizations/{UUID(membership.organization_id)}/workspaces/"
+                                    f"{UUID(membership.workspace_id)}/intake/review"
+                                )
+                                body += f' <a class="action" href="{intake_href}">Save or resume an upload</a>'
+                            if reports_enabled and directory.can(actor, membership, Permission.REPORT_VIEW):
+                                report_href = (
+                                    f"/api/v1/organizations/{UUID(membership.organization_id)}/workspaces/"
+                                    f"{UUID(membership.workspace_id)}/reports/review"
+                                )
+                                body += f' <a class="action" href="{report_href}">Saved report history</a>'
+                            if connections_enabled and directory.can(actor, membership, Permission.DATASET_VIEW):
+                                connection_href = (
+                                    f"/api/v1/organizations/{UUID(membership.organization_id)}/workspaces/"
+                                    f"{UUID(membership.workspace_id)}/connections/review"
+                                )
+                                body += (
+                                    f' <a class="action" href="{connection_href}">Connections and refresh alerts</a>'
+                                )
                             body += "</li>"
                         body += "</ul>"
                         if not page.entries:
@@ -174,6 +204,11 @@ def create_workspace_application(
                         run_page = await run_in_threadpool(runs.list, actor, after=after)
                         title = run_page.workspace_name
                         body = '<p><a href="/workspace">All workspaces</a></p>'
+                        if logout_enabled:
+                            body += (
+                                f'<p><a href="/api/v1/organizations/{organization}/workspaces/{workspace}/logout">'
+                                "Sign out of this session</a></p>"
+                            )
                         body += f"<p>{escape(run_page.organization_name)}</p><h2>Completed validation evidence</h2>"
                         body += (
                             "<p>Open a run to inspect its original checks and warning history."

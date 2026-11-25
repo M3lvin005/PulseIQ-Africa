@@ -1,6 +1,6 @@
 # PulseIQ Africa
 
-PulseIQ Africa is a stabilized Streamlit decision-intelligence prototype for exploring portfolio CSVs. It provides governed data-quality results, transaction/customer/outcome metrics, transparent suspicious-activity rules, demonstration model comparison, a deterministic assistant, and accessible HTML/PDF reports.
+PulseIQ Africa is a decision-intelligence workspace for exploring business data. Its temporary app provides portfolio analysis plus sales, inventory, operations and finance modules with interactive charts, explicit definitions, filters, comparisons and exports. A separate optional retained host supports governed uploads, investigations, team work and reproducible reports.
 
 The default is an anonymous temporary workspace: no account or database is required. Working data is processed in server session memory. Download results before leaving, or use **Clear workspace** to reset data, models, investigations and controls. Closing a tab is not an immediate secure-erasure guarantee. Optional retained/shared workspaces are a separate development track.
 
@@ -35,7 +35,7 @@ The Streamlit prototype does not connect authentication, tenancy, persistence, h
 - **Follow-up outcomes:** link an observation to a recorded action, match exactly one transaction ID, confirm a shared canonical `defaulted` flag definition and source observation date, and declare the minimum follow-up window. Missing/duplicate matches, invalid flags and unelapsed windows are unavailable. Interactive chart and exact-value table show original versus observed flags without claiming causal impact. Unchanged content can be explicitly attested as a fresh observation; checksums do not independently establish freshness. Limits: 100 observations per temporary workspace and 64 KiB per evidence snapshot. Standalone investigation HTML and optional portfolio HTML/PDF appendices include original evidence, actions, observations and lineage. JSON history format is `pulseiq-temporary-investigations/2`.
 - **Model exploration:** a governed eligibility seam requires explicit allowlisted outcomes, sufficient rows/classes, bounded missingness/cardinality, and complete feature mappings. Candidates are selected on validation data and reported on a separate holdout; scores are visibly unapproved and uncalibrated.
 - **Reporting and assistant:** both consume the same governed metric snapshot. Semantic HTML is the primary accessible report; PDF is secondary.
-- **Production identity seam:** provider-neutral contracts define authoritative server sessions, current-membership RBAC, MFA, audited role/revocation administration, and secure one-time workspace invitations. OIDC authorization-code orchestration now uses one-time state/nonce, PKCE S256, replay consumption, exact issuer/audience/nonce/time/MFA checks, pre-provisioned subject mapping, atomic session/event creation, and signed `__Host-` secure cookies with CSRF/exact-origin enforcement and key rotation. PostgreSQL/RLS persistence exists locally; the cryptographic provider/token-exchange adapter, API composition, deployed database, and Streamlit integration remain open.
+- **Production identity seam:** provider-neutral contracts define authoritative server sessions, current-membership RBAC, MFA, audited role/revocation administration, and secure one-time workspace invitations. OIDC authorization-code orchestration now uses one-time state/nonce, PKCE S256, replay consumption, exact issuer/audience/nonce/time/MFA checks, pre-provisioned subject mapping, atomic session/event creation, and signed `__Host-` secure cookies with CSRF/exact-origin enforcement and key rotation. PostgreSQL/RLS persistence exists locally; the RS256 provider/token-exchange adapter and optional retained API composition are implemented. Live provider acceptance, infrastructure and operator provisioning remain open; temporary Streamlit use stays independent.
 - **Governed upload seam:** authorized direct-upload reservations bind a tenant/version quarantine key to exact type, bytes, and SHA-256; completion is idempotent, mismatches are durably quarantined, and scan jobs carry references only. PostgreSQL/RLS metadata exists locally, but S3, scanning, Celery/Redis, API, and UI adapters remain undeployed.
 - **Production edge seam:** exact-origin credentialed CORS, nonce CSP/security headers, privacy-preserving rate-limit keys, atomic Redis sliding windows, and a fail-closed production configuration validator are implemented and tested. Deployment and operational acceptance remain mandatory.
 
@@ -64,13 +64,53 @@ uv run streamlit run app.py
 
 The app opens at `http://localhost:8501`. The built-in synthetic dataset has an explicitly confirmed `NGN` currency. Uploaded datasets begin with currency unconfirmed, so financial metrics remain unavailable until the user confirms it.
 
-The separate optional saved-workspace host now has explicit configuration,
-sign-in/workspace/review composition and managed database, Redis and object-read
-connections. It does not make the temporary app require an account, and it does
-not transfer temporary data on sign-in. See the [saved-host runbook](docs/planning/saved_host_runbook.md)
-for configuration and the separate `python -m pulseiq.saved_cli check-config` /
-`serve` commands. Live provider/infrastructure setup and the complete saved upload,
-report history and recurring-source journey still require work.
+## Deploy / Start Commands
+
+### Default app (zero-key, no database required)
+For Streamlit Community Cloud, Docker, Render, Railway, or any Python host:
+
+```bash
+streamlit run app.py --server.headless true --server.port ${PORT:-8501} --server.address 0.0.0.0
+```
+
+Or with `uv`:
+
+```bash
+uv run --locked streamlit run app.py --server.headless true --server.port 8501 --server.address 0.0.0.0
+```
+
+### Optional saved portal & worker (PostgreSQL / OIDC / S3)
+Only needed if deploying the multi-user retained workspace:
+
+```bash
+uv run --locked python -m pulseiq.saved_cli check-config
+uv run --locked python -m pulseiq.saved_cli serve
+uv run --locked python -m pulseiq.saved_worker
+```
+
+The separate optional saved-workspace host now includes explicit saved CSV intake,
+mapping and processing status, validation/activation review, exact-version
+interactive analysis, immutable HTML report history and audited sign-out. It does
+not make temporary use require an account or transfer temporary data on sign-in.
+See the [saved-host runbook](docs/planning/saved_host_runbook.md) for configuration
+and the separate `python -m pulseiq.saved_cli check-config` / `serve` commands.
+Scanning and validation run in the [isolated worker](docs/planning/saved_worker_runbook.md).
+Live provider/infrastructure setup and browser acceptance remain open.
+
+New next-phase capabilities:
+
+- [Team workflows](docs/planning/team_workflows.md): search, assignments, UTC due-work filters, saved outcome cohort charts and capture comparisons across sessions.
+- [Recurring sources](docs/planning/recurring_sources.md): operator-configured read-only Sheets, PostgreSQL and HTTPS JSON feeds, durable schedules, reconciliation, failed-sync recovery and in-app alerts. A supervisor must run the one-shot refresh command; source credentials stay in protected server settings.
+- [Business modules](docs/planning/business_modules.md): independent temporary CSV/Excel analysis for sales, inventory, operations and finance; advanced charts, exact tables and scoped exports. Retained generic business activation remains a separate governed-schema extension.
+- [Release acceptance](docs/planning/release_acceptance.md): scoped, fresh evidence checks, read-only retention planning and encrypted recovery export bundles. Live recovery, approved erasure and real-user/accessibility acceptance are not inferred from source tests.
+
+For local acceptance, the [isolated pilot bundle](deploy/pilot/README.md) prepares
+real PostgreSQL, Valkey, Keycloak with required OTP, persistent S3-compatible
+storage and ClamAV behind a loopback-only HTTPS edge. Its private credentials and
+certificates are generated separately and never transfer temporary analysis.
+This is a local acceptance environment, not production approval. It requires a
+working Linux container runtime; the current Windows machine still needs that
+prerequisite, hostname setup and explicit local certificate trust before launch.
 
 Run the complete local verification cycle:
 

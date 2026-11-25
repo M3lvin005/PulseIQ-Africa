@@ -30,6 +30,10 @@ class DatasetCapability(StrEnum):
     REPAYMENT_ANALYTICS = "repayment_analytics"
     RISK_RULE_EVALUATION = "risk_rule_evaluation"
     MODEL_EXPLORATION = "model_exploration"
+    SALES_ANALYTICS = "sales_analytics"
+    INVENTORY_ANALYTICS = "inventory_analytics"
+    OPERATIONS_ANALYTICS = "operations_analytics"
+    FINANCE_ANALYTICS = "finance_analytics"
 
 
 class QualityDimension(StrEnum):
@@ -118,9 +122,12 @@ class DatasetAssessment:
 
     @property
     def is_blocked(self) -> bool:
-        """Return whether any capability has a blocking validation result."""
+        """Return whether the dataset has any blocking validation issue."""
 
-        return any(capability.status is AssessmentStatus.BLOCKED for capability in self.capabilities)
+        return any(issue.severity is IssueSeverity.BLOCK for issue in self.issues) or any(
+            capability.capability is DatasetCapability.QUALITY_REVIEW and capability.status is AssessmentStatus.BLOCKED
+            for capability in self.capabilities
+        )
 
     def can(self, capability: DatasetCapability) -> bool:
         """Return whether the named operation has all required dataset inputs."""

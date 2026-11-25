@@ -101,7 +101,7 @@ def test_get_is_confirmation_only_and_native_post_revokes_then_clears_cookie() -
     status, headers, markup = harness.post(fields={"csrf": csrf, "request_id": request_id})
     assert status == 200 and "Signed out" in markup and harness.current() is None
     assert "Max-Age=0" in headers["set-cookie"] and "HttpOnly" in headers["set-cookie"]
-    assert "Secure" in headers["set-cookie"] and "SameSite=Lax" in headers["set-cookie"]
+    assert "Secure" in headers["set-cookie"] and "SameSite=Strict" in headers["set-cookie"]
     assert len(harness.identity.sessions._audit_events) == 1
     audit = harness.identity.sessions._audit_events[0]
     assert audit.target_id == harness.actor.session_id and audit.actor_id == harness.actor.actor_id

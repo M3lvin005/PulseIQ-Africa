@@ -47,6 +47,7 @@ class UnitSemantics(StrEnum):
     SCORE = "score"
     CATEGORY = "category"
     OUTCOME = "outcome"
+    QUANTITY = "quantity"
 
 
 class CurrencyMode(StrEnum):
@@ -110,6 +111,24 @@ class ConfirmedFieldMapping:
             GovernedConcept.INCOME,
             GovernedConcept.LOAN_AMOUNT,
             GovernedConcept.EXISTING_DEBT,
+            GovernedConcept.REVENUE,
+            GovernedConcept.COST,
+            GovernedConcept.UNIT_COST,
+            GovernedConcept.INFLOW,
+            GovernedConcept.OUTFLOW,
+        }
+        quantity_concepts = {
+            GovernedConcept.UNITS,
+            GovernedConcept.ON_HAND,
+            GovernedConcept.REORDER_POINT,
+            GovernedConcept.PLANNED,
+            GovernedConcept.COMPLETED,
+            GovernedConcept.HOURS,
+        }
+        category_concepts = {
+            GovernedConcept.BUSINESS_CATEGORY,
+            GovernedConcept.ITEM,
+            GovernedConcept.LOCATION,
         }
         if self.concept in identifier_concepts and not (
             self.target_type is TargetType.STRING
@@ -143,6 +162,20 @@ class ConfirmedFieldMapping:
             and self.time_semantics is not TimeSemantics.NOT_APPLICABLE
         ):
             raise ValueError("Date mappings require explicit temporal semantics.")
+        if self.concept in quantity_concepts and not (
+            self.target_type in {TargetType.DECIMAL, TargetType.INTEGER}
+            and self.unit is UnitSemantics.QUANTITY
+            and self.currency_mode is CurrencyMode.NOT_APPLICABLE
+            and self.time_semantics is TimeSemantics.NOT_APPLICABLE
+        ):
+            raise ValueError("Quantity mappings require numeric type and quantity semantics.")
+        if self.concept in category_concepts and not (
+            self.target_type is TargetType.STRING
+            and self.unit is UnitSemantics.CATEGORY
+            and self.currency_mode is CurrencyMode.NOT_APPLICABLE
+            and self.time_semantics is TimeSemantics.NOT_APPLICABLE
+        ):
+            raise ValueError("Business category mappings require string type and category semantics.")
 
     @classmethod
     def identifier(

@@ -8,6 +8,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from importlib.resources import files
 from typing import Any
 from urllib.parse import parse_qsl
 from uuid import UUID, uuid4
@@ -104,17 +105,12 @@ def create_logout_application(
         headers = security_headers(security, csp_nonce=nonce, authenticated=True)
         headers["X-Request-ID"] = request_id
         escaped_nonce = html.escape(nonce, quote=True)
+        css = files("pulseiq").joinpath("assets", "quality", "review.css").read_text(encoding="utf-8")
         markup = (
             f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
-            f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)} · PulseIQ</title>'
-            f'<style nonce="{escaped_nonce}">'
-            "body{font:16px/1.6 system-ui,sans-serif;background:#f5f6f8;color:#202937;margin:0}"
-            "main{max-width:620px;margin:64px auto;padding:28px;background:#fff;border:1px solid #dce1e7;border-radius:14px}"
-            "h1{font-size:1.8rem;letter-spacing:-.03em}a{color:#244fa6}button{font:inherit;background:#244fa6;"
-            "color:#fff;border:0;border-radius:7px;padding:10px 18px;cursor:pointer}"
-            "a:focus-visible,button:focus-visible{outline:2px solid #1b55b6;outline-offset:3px}"
-            "@media(max-width:700px){main{margin:24px 12px;padding:22px}}"
-            f"</style></head><body><main><h1>{html.escape(title)}</h1>{content}</main></body></html>"
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<title>{html.escape(title)} · PulseIQ</title><style nonce="{escaped_nonce}">{css}</style>'
+            f"</head><body><main><h1>{html.escape(title)}</h1>{content}</main></body></html>"
         )
         return HTMLResponse(markup, status_code=status, headers=headers)
 
@@ -138,11 +134,14 @@ def create_logout_application(
                 csrf = sessions.issue(actor, now=clock()).csrf_token
                 action = html.escape(request.url.path, quote=True)
                 content = (
-                    "<p>Sign out of this saved-workspace session on this browser. Other signed-in sessions stay active. "
-                    "Saved records follow the workspace’s retention policy.</p>"
-                    f'<form action="{action}" method="post"><input type="hidden" name="csrf" value="{html.escape(csrf, quote=True)}">'
-                    f'<input type="hidden" name="request_id" value="{request_id}"><button type="submit">Sign out</button></form>'
-                    '<p><a href="/workspaces">Keep working</a></p>'
+                    "<p>Sign out of this saved-workspace session on this browser. "
+                    "Other signed-in sessions stay active. "
+                    "Saved records follow the workspace retention policy.</p>"
+                    f'<form action="{action}" method="post">'
+                    f'<input type="hidden" name="csrf" value="{html.escape(csrf, quote=True)}">'
+                    f'<input type="hidden" name="request_id" value="{request_id}">'
+                    '<button type="submit">Sign out</button></form>'
+                    '<p><a href="/workspace">Keep working</a></p>'
                 )
                 return page("Sign out", content, status=200, request_id=request_id)
             if header(request, "content-type") not in (
@@ -189,7 +188,7 @@ def create_logout_application(
             response = page(
                 "Signed out",
                 "<p>This session has been revoked. Saved workspace data was not deleted.</p>"
-                '<p><a href="/auth/login">Sign in again</a></p>',
+                '<p><a href="/auth/sign-in">Sign in again</a></p>',
                 status=200,
                 request_id=request_id,
             )

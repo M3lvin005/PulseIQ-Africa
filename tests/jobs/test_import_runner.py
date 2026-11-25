@@ -96,6 +96,20 @@ def test_duplicate_or_terminal_job_delivery_is_a_noop() -> None:
     assert report.outcome == "not_claimed"
 
 
+@pytest.mark.parametrize("failed", [False, True])
+def test_settlement_and_retry_window_use_time_after_processing(failed: bool) -> None:
+    repository = FakeImportJobRepository(_claim())
+    times = iter((NOW, NOW + timedelta(minutes=2)))
+    handler = FakeImportHandler(JobExecutionError("scanner_unavailable", retryable=True) if failed else None)
+    ImportJobRunner(repository, handler, clock=lambda: next(times)).run(_claim().job_id)
+    settled = NOW + timedelta(minutes=2)
+    if failed:
+        assert repository.failures[0][2] == settled
+        assert repository.failures[0][4] == settled + timedelta(seconds=5)
+    else:
+        assert repository.succeeded[0][2] == settled
+
+
 def test_transient_job_failure_schedules_database_retry() -> None:
     repository = FakeImportJobRepository(_claim(attempts=2))
     handler = FakeImportHandler(JobExecutionError("scanner_unavailable", retryable=True))

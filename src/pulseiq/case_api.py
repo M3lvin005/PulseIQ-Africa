@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 from collections.abc import Callable
@@ -24,6 +25,7 @@ from .cases import (
     CaseAction,
     CaseDisposition,
     CaseError,
+    CaseFilters,
     CaseScope,
     ChangeSavedCase,
     CreateSavedCase,
@@ -75,6 +77,7 @@ def postgres_case_services(
                 ValidationEvidenceService(PostgresValidationEvidenceRepository(pool, database_scope), authorization),
                 clock=clock,
                 directory=repository,
+                search_directory=repository,
             ),
         )
 
@@ -323,8 +326,9 @@ def create_case_application(
                     ),
                     headers=headers,
                 )
+            filter_keys = {"q", "owner", "status", "due"} if selection is None else set()
             if any(
-                key not in {"cursor", "limit"} or len(request.query_params.getlist(key)) != 1
+                key not in {"cursor", "limit"} | filter_keys or len(request.query_params.getlist(key)) != 1
                 for key in request.query_params
             ):
                 raise ValueError("Invalid page query.")
@@ -332,6 +336,15 @@ def create_case_application(
             if not 1 <= limit <= 50:
                 raise ValueError("Invalid page limit.")
             binding = f"{actor.actor_id}:{scope.organization_id}:{scope.workspace_id}:cases:{selection}:{resource}"
+            filters = CaseFilters(
+                request.query_params.get("q", "").strip(),
+                request.query_params.get("owner", "all"),
+                request.query_params.get("status", "all"),
+                request.query_params.get("due", "all"),
+            )
+            filtered = bool(filter_keys.intersection(request.query_params))
+            if filtered:
+                binding += ":" + hashlib.sha256(case_json(asdict(filters)).encode()).hexdigest()
             cursor = request.query_params.get("cursor")
             position = cursors.decode(cursor, binding=binding) if cursor else None
             if identifier is not None:
@@ -363,9 +376,14 @@ def create_case_application(
                 next_position = assignees[-1].actor_id if len(assignees) == limit else None
                 items = [asdict(entry) for entry in assignees]
             else:
-                case_entries = await run_in_threadpool(
-                    bound.cases.list_cases, actor, scope, after=position, limit=limit
-                )
+                if filtered:
+                    case_entries = await run_in_threadpool(
+                        bound.cases.search_cases, actor, scope, filters=filters, after=position, limit=limit
+                    )
+                else:
+                    case_entries = await run_in_threadpool(
+                        bound.cases.list_cases, actor, scope, after=position, limit=limit
+                    )
                 next_position = (
                     f"{case_entries[-1].created_at.isoformat()}|{case_entries[-1].case_id}"
                     if len(case_entries) == limit

@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark"><title>Save a dataset · PulseIQ Africa</title><style nonce="__NONCE__">__CSS__</style></head><body>
+<a class="skip" href="#main">Skip to saved intake</a><header><strong>PulseIQ Africa</strong><nav aria-label="Workspace navigation"><a href="/workspace">Workspaces</a></nav></header>
+<main id="main"><h1>Save a dataset</h1><p>Choose a file to retain in this shared workspace. Signing in does not transfer data from your temporary workspace.</p>
+<p>Only continue if you are authorised to retain this data under your workspace's approved retention and deletion arrangements. Leave personal and account identifiers out. Saved intake currently supports CSV files up to 10 MB.</p>
+<div class="toolbar"><button id="refresh" type="button">Refresh saved intake</button><p id="status" role="status" aria-live="polite"></p></div><p id="error" role="alert" hidden></p>
+<section aria-labelledby="new-heading"><h2 id="new-heading">1. Choose and review</h2><form id="upload-form"><fieldset id="upload-fields"><legend>Save a CSV file</legend>
+<label for="file">CSV file</label><input id="file" type="file" accept=".csv,text/csv" required><p id="file-summary">No file selected. Nothing has been uploaded.</p>
+<label><input id="save-confirmed" type="checkbox" required> I choose to retain this file in this workspace and have reviewed the retention arrangements.</label>
+<button type="submit">Save selected file</button></fieldset></form></section>
+<section aria-labelledby="recent-heading"><h2 id="recent-heading">Saved intake history</h2><p>Your 50 most recent visible versions. Open a version to resume its current stage.</p><ol id="versions" class="intake-cards"></ol></section>
+<section id="selected" aria-labelledby="selected-heading" hidden><h2 id="selected-heading">2. Scan and prepare</h2><dl id="facts" class="summary"></dl><ul id="jobs"></ul>
+<p id="stage-help"></p><button id="complete" type="button" hidden>Verify uploaded file</button><nav id="next-links" aria-label="Next steps"></nav></section>
+<section id="mapping" aria-labelledby="mapping-heading" hidden><h2 id="mapping-heading">3. Confirm business meaning</h2>
+<p>Each column starts unmapped. Choose only fields needed for analysis. Confirm their units, currency, time and amount direction explicitly. Original data is unchanged. Validation may block unsupported or invalid inputs.</p>
+<form id="mapping-form"><fieldset id="mapping-fields"><legend>Confirmed columns</legend><div id="columns"></div>
+<label for="mapping-reason">Reason (10–1,000 characters, one line)</label><input id="mapping-reason" minlength="10" maxlength="1000" required>
+<label><input id="semantics-confirmed" type="checkbox" required> I reviewed every selected field and confirm these business definitions.</label>
+<button type="submit">Confirm mapping and validate</button></fieldset></form></section>
+<section id="uncertain" hidden aria-labelledby="uncertain-heading"><h2 id="uncertain-heading">Confirm the last request</h2>
+<p id="uncertain-help">Keep this page open. Retry the same request before starting another save.</p><button id="retry" type="button">Retry the same request</button></section>
+<p><a href="/auth/sign-in" target="_blank" rel="noopener">Sign in again in another tab</a>. Use the original account when confirming an unconfirmed request.</p>
+</main><script id="config" type="application/json" nonce="__NONCE__">__CONFIG__</script><script nonce="__NONCE__">__SCRIPT__</script></body></html>

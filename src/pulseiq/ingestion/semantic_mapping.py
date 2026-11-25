@@ -24,6 +24,20 @@ class GovernedConcept(StrEnum):
     REPAYMENT_HISTORY_SCORE = "repayment_history_score"
     DEFAULTED = "defaulted"
     REPAYMENT_STATUS = "repayment_status"
+    BUSINESS_CATEGORY = "category"
+    REVENUE = "revenue"
+    COST = "cost"
+    UNITS = "units"
+    ITEM = "item"
+    ON_HAND = "on_hand"
+    REORDER_POINT = "reorder_point"
+    LOCATION = "location"
+    UNIT_COST = "unit_cost"
+    PLANNED = "planned"
+    COMPLETED = "completed"
+    HOURS = "hours"
+    INFLOW = "inflow"
+    OUTFLOW = "outflow"
 
 
 class MappingStatus(StrEnum):

@@ -36,6 +36,7 @@ from .identity.web import (
 )
 from .postgres import DatabaseScope
 from .rate_limit import RateLimitScope, RateLimitService
+from .report import build_saved_analysis_pdf
 from .saved_analysis import SavedAnalysisError, SavedAnalysisService, snapshot_json
 from .saved_analysis_view import saved_analysis_access_html, saved_analysis_html
 
@@ -89,6 +90,7 @@ def create_saved_analysis_application(
     limits: RateLimitService,
     security: HttpSecurityPolicy,
     clock: Callable[[], datetime],
+    reports_enabled: bool = False,
 ) -> Starlette:
     def header(request: Request[Any], name: str) -> str | None:
         values = request.headers.getlist(name)
@@ -154,6 +156,10 @@ def create_saved_analysis_application(
                     {"error": {"code": "rate_limited", "request_id": request_id}}, status_code=429, headers=headers
                 )
             expected = {"capability", "activation", "revision"} if resource == "report" else {"capability"}
+            if resource == "report" and "format" in request.query_params:
+                expected.add("format")
+                if request.query_params["format"] not in {"json", "pdf"}:
+                    raise ValueError("Select a supported report format.")
             if (
                 len(request.url.query) > 512
                 or set(request.query_params) != expected
@@ -178,11 +184,28 @@ def create_saved_analysis_application(
                 expected_activation=activation_id,
                 expected_revision=revision,
             )
-            if resource == "snapshot":
+            if resource == "snapshot" or request.query_params.get("format") == "json":
                 payload = json.loads(snapshot_json(snapshot))
+                if resource == "report":
+                    headers["Content-Disposition"] = (
+                        f'attachment; filename="pulseiq-analysis-{snapshot.snapshot_sha256[:16]}.json"'
+                    )
                 return JSONResponse({**payload, "snapshot_sha256": snapshot.snapshot_sha256}, headers=headers)
+            if resource == "report" and request.query_params.get("format") == "pdf":
+                payload = json.loads(snapshot_json(snapshot))
+                pdf = await run_in_threadpool(
+                    build_saved_analysis_pdf, payload, snapshot_sha256=snapshot.snapshot_sha256
+                )
+                headers["Content-Disposition"] = (
+                    f'attachment; filename="pulseiq-analysis-{snapshot.snapshot_sha256[:16]}.pdf"'
+                )
+                return Response(pdf, media_type="application/pdf", headers=headers)
             document = saved_analysis_html(
-                snapshot, api_base=request.url.path.rsplit("/", 1)[0], nonce=nonce, report=resource == "report"
+                snapshot,
+                api_base=request.url.path.rsplit("/", 1)[0],
+                nonce=nonce,
+                report=resource == "report",
+                reports_enabled=reports_enabled,
             )
             if resource == "report":
                 headers["Content-Disposition"] = (

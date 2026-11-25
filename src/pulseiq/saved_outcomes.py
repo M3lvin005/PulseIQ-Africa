@@ -92,6 +92,64 @@ def outcome_digest(value: object) -> str:
     return hashlib.sha256(case_json(value).encode()).hexdigest()
 
 
+def outcome_cohorts(values: tuple[SavedOutcome, ...]) -> tuple[dict[str, object], ...]:
+    """Summarize comparable exact-source cohorts, counting each matched key once.
+
+    A reviewer can observe a record repeatedly. Only its latest captured
+    observation within the exact action/run/date/definition/window cohort is
+    counted; observations from different cohorts are never pooled into a rate.
+    """
+    groups: dict[tuple[str, str, str, int, str, str, int], dict[str, SavedOutcome]] = {}
+    counts: dict[tuple[str, str, str, int, str, str, int], int] = {}
+    for value in values:
+        evidence = json.loads(value.evidence_json)
+        key = (
+            value.case_id,
+            value.baseline_run_id,
+            value.follow_up_run_id,
+            value.action_revision,
+            value.observed_on.isoformat(),
+            value.definition,
+            value.minimum_follow_up_days,
+        )
+        linkage = evidence.get("transaction_key_sha256")
+        if not isinstance(linkage, str) or len(linkage) != 64 or any(c not in "0123456789abcdef" for c in linkage):
+            raise OutcomeError("invalid_outcome_history")
+        if value.baseline_value not in (0, 1) or value.follow_up_value not in (0, 1):
+            raise OutcomeError("invalid_outcome_history")
+        counts[key] = counts.get(key, 0) + 1
+        group = groups.setdefault(key, {})
+        previous = group.get(linkage)
+        if previous is None or (value.captured_at, value.observation_id) > (
+            previous.captured_at,
+            previous.observation_id,
+        ):
+            group[linkage] = value
+    result: list[dict[str, object]] = []
+    for key, group in sorted(groups.items(), key=lambda item: str(item[0])):
+        transitions = {"0→0": 0, "0→1": 0, "1→0": 0, "1→1": 0}
+        for value in group.values():
+            transitions[f"{value.baseline_value}→{value.follow_up_value}"] += 1
+        result.append(
+            {
+                "cohort_id": outcome_digest(key),
+                "case_id": key[0],
+                "baseline_run_id": key[1],
+                "follow_up_run_id": key[2],
+                "action_revision": key[3],
+                "observed_on": key[4],
+                "definition": key[5],
+                "minimum_follow_up_days": key[6],
+                "observations": counts[key],
+                "matched_records": len(group),
+                "transitions": transitions,
+                "causal_claim": False,
+                "deduplication": "latest_capture_per_matched_record_in_exact_cohort",
+            }
+        )
+    return tuple(result)
+
+
 class SavedOutcomeService:
     def __init__(
         self,

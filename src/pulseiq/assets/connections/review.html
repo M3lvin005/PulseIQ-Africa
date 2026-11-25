@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Recurring connections · PulseIQ</title><style nonce="__NONCE__">
+:root{font:100%/1.5 system-ui,sans-serif;color-scheme:light dark}body{margin:0;background:Canvas;color:CanvasText}
+main{max-width:80rem;margin:auto;padding:clamp(1rem,4vw,3rem)}h1{letter-spacing:-.025em;line-height:1.1}
+section{margin-block:2rem}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:.9rem}
+th,td{text-align:left;padding:.85rem;border-bottom:1px solid GrayText;vertical-align:top}button,a{touch-action:manipulation}
+button{font:inherit;padding:.5rem .7rem;min-height:2.75rem;border:1px solid GrayText;border-radius:.5rem;background:ButtonFace;color:ButtonText;cursor:pointer;margin:.15rem}
+:focus-visible{outline:3px solid Highlight;outline-offset:3px}#feedback{min-height:1.5em}
+.skip{position:absolute;left:1rem;top:1rem;transform:translateY(-200%);background:Canvas;color:CanvasText;padding:.5rem}.skip:focus{transform:none}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style><a class="skip" href="#main">Skip to connections</a><main id="main" tabindex="-1"><nav><a href="/workspace">Saved workspaces</a></nav><h1>Recurring connections</h1>
+<p>Read-only refreshes create reviewable versions. Scanning, mapping, validation and activation still apply.</p>
+<p>Connection destinations and credentials are managed in protected server settings. All times include their UTC offset.</p>
+<p id="feedback" role="status" aria-live="polite"></p><section aria-labelledby="sources"><h2 id="sources">Sources and alerts</h2>
+<div class="scroll" role="region" aria-label="Sources and alerts table" tabindex="0"><table><caption>Configured sources (up to 200)</caption><thead><tr><th scope="col">Source</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col">Last fetched</th><th scope="col">Next refresh</th><th scope="col">Actions</th></tr></thead>
+<tbody>__SOURCES__</tbody></table></div></section>
+<section aria-labelledby="history"><h2 id="history">Refresh history and reconciliation</h2><p>“Import queued” means fetched into quarantine; it does not mean validation passed. Counts compare the previous fetched snapshot, including removals.</p>
+<div class="scroll" role="region" aria-label="Refresh history table" tabindex="0"><table><caption>Latest 200 refresh events</caption><thead><tr><th scope="col">Time</th><th scope="col">Result</th><th scope="col">Changes</th><th scope="col">Exact version</th><th scope="col">Alert</th></tr></thead><tbody>__HISTORY__</tbody></table></div></section>
+<div id="config" data-base="__BASE__" data-csrf="__CSRF__" hidden></div></main>
+<script nonce="__NONCE__">"use strict";const config=document.getElementById("config"),feedback=document.getElementById("feedback");
+document.addEventListener("click",async event=>{const button=event.target.closest("button[data-action]");if(!button||button.disabled)return;button.disabled=true;
+const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);
+try{const result=await fetch(config.dataset.base+"/control",{method:"POST",credentials:"same-origin",signal:controller.signal,headers:{"Content-Type":"application/json","X-CSRF-Token":config.dataset.csrf},body:JSON.stringify({connection_id:button.dataset.source,action:button.dataset.action})});
+if(!result.ok)throw Error();feedback.textContent="Source updated. Reload this page for the latest status.";}catch{feedback.textContent="The result could not be confirmed. Reload to check current status before trying again.";}finally{clearTimeout(timeout);button.disabled=false;}});
+</script></html>

@@ -1,0 +1,334 @@
+{
+  "name": "pulseiq-pilot",
+  "services": {
+    "edge": {
+      "image": "caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0",
+      "ports": [
+        "127.0.0.1:443:443"
+      ],
+      "volumes": [
+        "./Caddyfile:/etc/caddy/Caddyfile:ro",
+        "../../.pulseiq-pilot/tls/edge.crt:/run/pulseiq/tls/edge.crt:ro",
+        "../../.pulseiq-pilot/tls/edge.key:/run/pulseiq/tls/edge.key:ro"
+      ],
+      "networks": {
+        "private": {
+          "aliases": [
+            "pulseiq.localhost",
+            "identity.pulseiq.localhost",
+            "objects.pulseiq.localhost",
+            "pulseiq-quarantine.objects.pulseiq.localhost",
+            "pulseiq-originals.objects.pulseiq.localhost",
+            "pulseiq-normalized.objects.pulseiq.localhost"
+          ]
+        }
+      },
+      "restart": "no"
+    },
+    "postgres": {
+      "image": "postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b",
+      "env_file": [
+        "../../.pulseiq-pilot/postgres.env"
+      ],
+      "entrypoint": [
+        "/bin/sh",
+        "-ec"
+      ],
+      "command": [
+        "mkdir -p /tmp/pulseiq-postgres; cp /run/pulseiq/tls/postgres.crt /run/pulseiq/tls/postgres.key /tmp/pulseiq-postgres/; chown -R postgres:postgres /tmp/pulseiq-postgres; chmod 700 /tmp/pulseiq-postgres; chmod 600 /tmp/pulseiq-postgres/postgres.key; exec docker-entrypoint.sh postgres -c config_file=/etc/postgresql/postgres.conf"
+      ],
+      "volumes": [
+        "postgres-data:/var/lib/postgresql",
+        "./postgres.conf:/etc/postgresql/postgres.conf:ro",
+        "./pg_hba.conf:/etc/postgresql/pg_hba.conf:ro",
+        "../../.pulseiq-pilot/tls/ca.crt:/run/pulseiq/tls/ca.crt:ro",
+        "../../.pulseiq-pilot/tls/postgres.crt:/run/pulseiq/tls/postgres.crt:ro",
+        "../../.pulseiq-pilot/tls/postgres.key:/run/pulseiq/tls/postgres.key:ro",
+        "../../.pulseiq-pilot/postgres/init.sql:/docker-entrypoint-initdb.d/001-pulseiq.sql:ro"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "pg_isready -q -h 127.0.0.1 -U postgres -d pulseiq_pilot"
+        ],
+        "interval": "5s",
+        "timeout": "3s",
+        "retries": 30,
+        "start_period": "20s"
+      },
+      "networks": [
+        "private"
+      ],
+      "restart": "no"
+    },
+    "redis": {
+      "image": "valkey/valkey:9.0.7-alpine@sha256:2d04268dfa26ab31cfa3fdc538866e76438b2d00e41db41b8cb86d780ac5a416",
+      "entrypoint": [
+        "/bin/sh",
+        "-ec"
+      ],
+      "command": [
+        "mkdir -p /tmp/pulseiq-valkey; cp /run/pulseiq/tls/redis.crt /run/pulseiq/tls/redis.key /run/pulseiq/redis-acl.conf /tmp/pulseiq-valkey/; chown -R valkey:valkey /tmp/pulseiq-valkey; chmod 700 /tmp/pulseiq-valkey; chmod 600 /tmp/pulseiq-valkey/redis.key /tmp/pulseiq-valkey/redis-acl.conf; exec tini -- docker-entrypoint.sh valkey-server /etc/valkey/redis.conf"
+      ],
+      "volumes": [
+        "redis-data:/data",
+        "./redis.conf:/etc/valkey/redis.conf:ro",
+        "../../.pulseiq-pilot/redis-acl.conf:/run/pulseiq/redis-acl.conf:ro",
+        "../../.pulseiq-pilot/tls/ca.crt:/run/pulseiq/tls/ca.crt:ro",
+        "../../.pulseiq-pilot/tls/redis.crt:/run/pulseiq/tls/redis.crt:ro",
+        "../../.pulseiq-pilot/tls/redis.key:/run/pulseiq/tls/redis.key:ro"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "valkey-cli --tls --cacert /run/pulseiq/tls/ca.crt --user pulseiq-health --pass '' --no-auth-warning PING | grep -qx PONG"
+        ],
+        "interval": "5s",
+        "timeout": "3s",
+        "retries": 20
+      },
+      "networks": [
+        "private"
+      ],
+      "restart": "no"
+    },
+    "identity": {
+      "image": "quay.io/keycloak/keycloak:26.8.2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0",
+      "env_file": [
+        "../../.pulseiq-pilot/keycloak.env"
+      ],
+      "environment": {
+        "KC_DB": "postgres",
+        "KC_DB_USERNAME": "pulseiq_identity",
+        "KC_DB_URL": "jdbc:postgresql://postgres:5432/pulseiq_identity?sslmode=verify-full&sslrootcert=/run/pulseiq/tls/ca.crt",
+        "KC_HOSTNAME": "https://identity.pulseiq.localhost",
+        "KC_HTTP_ENABLED": "true",
+        "KC_PROXY_HEADERS": "xforwarded",
+        "KC_HEALTH_ENABLED": "true",
+        "KC_HTTP_MANAGEMENT_SCHEME": "http",
+        "KC_METRICS_ENABLED": "true",
+        "JAVA_OPTS_KC_HEAP": "-Xms128m -Xmx512m"
+      },
+      "command": [
+        "start",
+        "--import-realm"
+      ],
+      "volumes": [
+        "../../.pulseiq-pilot/keycloak/pulseiq-pilot-realm.json:/opt/keycloak/data/import/pulseiq-pilot-realm.json:ro",
+        "../../.pulseiq-pilot/tls/ca.crt:/run/pulseiq/tls/ca.crt:ro"
+      ],
+      "depends_on": {
+        "postgres": {
+          "condition": "service_healthy"
+        }
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "/bin/bash",
+          "-ec",
+          "exec 3<>/dev/tcp/127.0.0.1/9000; printf 'HEAD /health/ready HTTP/1.0\\r\\n\\r\\n' >&3; read -r protocol status remainder <&3; test \"$$status\" = 200"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 60,
+        "start_period": "40s"
+      },
+      "networks": [
+        "private"
+      ],
+      "restart": "no",
+      "mem_limit": "1g"
+    },
+    "objects": {
+      "image": "chrislusf/seaweedfs:4.53@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0",
+      "command": [
+        "server",
+        "-dir=/data",
+        "-s3",
+        "-s3.port=8333",
+        "-s3.domainName=objects.pulseiq.localhost",
+        "-s3.config=/etc/seaweed/s3.json",
+        "-s3.allowedOrigins=https://pulseiq.localhost",
+        "-s3.port.iceberg=0",
+        "-s3.port.lance=0"
+      ],
+      "volumes": [
+        "objects-data:/data",
+        "../../.pulseiq-pilot/seaweedfs/s3.json:/etc/seaweed/s3.json:ro"
+      ],
+      "networks": [
+        "private"
+      ],
+      "restart": "no",
+      "working_dir": "/data"
+    },
+    "storage-bootstrap": {
+      "build": {
+        "context": "../..",
+        "dockerfile": "deploy/pilot/Dockerfile"
+      },
+      "image": "pulseiq-pilot-app:local",
+      "env_file": [
+        "../../.pulseiq-pilot/bootstrap.env"
+      ],
+      "environment": {
+        "SSL_CERT_FILE": "/run/pulseiq/tls/ca.crt",
+        "AWS_CA_BUNDLE": "/run/pulseiq/tls/ca.crt"
+      },
+      "command": [
+        "bootstrap-storage"
+      ],
+      "volumes": [
+        "../../.pulseiq-pilot/tls/ca.crt:/run/pulseiq/tls/ca.crt:ro"
+      ],
+      "depends_on": {
+        "objects": {
+          "condition": "service_started"
+        },
+        "edge": {
+          "condition": "service_started"
+        }
+      },
+      "networks": [
+        "private"
+      ],
+      "restart": "no"
+    },
+    "app": {
+      "image": "pulseiq-pilot-app:local",
+      "env_file": [
+        "../../.pulseiq-pilot/app.env"
+      ],
+      "environment": {
+        "SSL_CERT_FILE": "/run/pulseiq/tls/ca.crt",
+        "AWS_CA_BUNDLE": "/run/pulseiq/tls/ca.crt"
+      },
+      "command": [
+        "serve"
+      ],
+      "volumes": [
+        "../../.pulseiq-pilot/tls/ca.crt:/run/pulseiq/tls/ca.crt:ro"
+      ],
+      "depends_on": {
+        "postgres": {
+          "condition": "service_healthy"
+        },
+        "redis": {
+          "condition": "service_healthy"
+        },
+        "identity": {
+          "condition": "service_healthy"
+        },
+        "storage-bootstrap": {
+          "condition": "service_completed_successfully"
+        }
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; r=urllib.request.Request('http://127.0.0.1:8502/health/ready',headers={'Host':'pulseiq.localhost'}); urllib.request.urlopen(r,timeout=3).read()"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 10
+      },
+      "networks": [
+        "private"
+      ],
+      "restart": "no",
+      "build": {
+        "context": "../..",
+        "dockerfile": "deploy/pilot/Dockerfile"
+      }
+    },
+    "clamav": {
+      "image": "clamav/clamav:1.5.4-debian13-slim@sha256:76a9c3b63764b78178dc68fa7efcceca0cde2c8c9d4f925a8e697cb4511f8fdc",
+      "entrypoint": [
+        "/bin/sh",
+        "-ec"
+      ],
+      "command": [
+        "mkdir -p /run/clamav; chmod 1777 /run/clamav; exec /init"
+      ],
+      "volumes": [
+        "clamav-signatures:/var/lib/clamav",
+        "clamav-socket:/run/clamav",
+        "./clamd.conf:/etc/clamav/clamd.conf:ro"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "clamdscan",
+          "--config-file=/etc/clamav/clamd.conf",
+          "--ping",
+          "1"
+        ],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 90,
+        "start_period": "60s"
+      },
+      "networks": [
+        "updates"
+      ],
+      "restart": "no",
+      "mem_limit": "4g"
+    },
+    "worker": {
+      "image": "pulseiq-pilot-app:local",
+      "env_file": [
+        "../../.pulseiq-pilot/worker.env"
+      ],
+      "environment": {
+        "SSL_CERT_FILE": "/run/pulseiq/tls/ca.crt",
+        "AWS_CA_BUNDLE": "/run/pulseiq/tls/ca.crt"
+      },
+      "entrypoint": [
+        "/bin/sh",
+        "-ec"
+      ],
+      "command": [
+        "while :; do set +e; timeout --signal=TERM --kill-after=5s 240s python -m pulseiq.pilot_runtime worker; result=$$?; set -e; if [ \"$$result\" -ne 0 ] && [ \"$$result\" -ne 124 ] && [ \"$$result\" -ne 137 ]; then exit \"$$result\"; fi; sleep 2; done"
+      ],
+      "volumes": [
+        "../../.pulseiq-pilot/tls/ca.crt:/run/pulseiq/tls/ca.crt:ro",
+        "clamav-socket:/run/clamav"
+      ],
+      "depends_on": {
+        "postgres": {
+          "condition": "service_healthy"
+        },
+        "clamav": {
+          "condition": "service_healthy"
+        },
+        "storage-bootstrap": {
+          "condition": "service_completed_successfully"
+        }
+      },
+      "networks": [
+        "private"
+      ],
+      "restart": "no",
+      "build": {
+        "context": "../..",
+        "dockerfile": "deploy/pilot/Dockerfile"
+      }
+    }
+  },
+  "networks": {
+    "private": {
+      "internal": true
+    },
+    "updates": {}
+  },
+  "volumes": {
+    "postgres-data": {},
+    "redis-data": {},
+    "objects-data": {},
+    "clamav-signatures": {},
+    "clamav-socket": {}
+  }
+}

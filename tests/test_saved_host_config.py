@@ -2,7 +2,7 @@
 
 import pytest
 
-from pulseiq.production_config import ProductionConfigurationError, load_saved_host_config
+from pulseiq.production_config import ProductionConfigurationError, load_saved_host_config, saved_workspace_entry_url
 from test_production_config import _environment, _secret
 
 
@@ -13,6 +13,7 @@ def environment() -> dict[str, str]:
         PULSEIQ_AUTH_DATABASE_URL="postgresql://pulseiq_auth@db.internal/pulseiq?sslmode=verify-full",
         PULSEIQ_LOGIN_BINDING_KEY_B64=_secret(b"l"),
         PULSEIQ_CURSOR_SIGNING_KEY_B64=_secret(b"u"),
+        PULSEIQ_FILENAME_BINDING_KEY_B64=_secret(b"f"),
         PULSEIQ_OIDC_MFA_AMR_VALUES="mfa,otp",
         PULSEIQ_OIDC_CLIENT_AUTH_METHOD="none",
         PULSEIQ_NORMALIZED_BUCKET="pulseiq-normalized",
@@ -20,6 +21,19 @@ def environment() -> dict[str, str]:
         PULSEIQ_EXPECTED_BUCKET_OWNER="123456789012",
     )
     return values
+
+
+@pytest.mark.parametrize(
+    "origin", ["", "http://localhost:8502", "https://user:secret@example.com", "https://x.com/?data=x"]
+)
+def test_optional_entry_does_not_expose_unconfigured_or_unsafe_navigation(origin: str) -> None:
+    assert saved_workspace_entry_url({"PULSEIQ_SAVED_APP_ORIGIN": origin}) is None
+
+
+def test_optional_entry_is_only_a_link_to_the_separate_saved_app() -> None:
+    assert saved_workspace_entry_url({"PULSEIQ_SAVED_APP_ORIGIN": "https://saved.pulseiq.africa"}) == (
+        "https://saved.pulseiq.africa/saved"
+    )
 
 
 def test_saved_host_explicit_policy_and_secret_safe_representation() -> None:
@@ -49,6 +63,7 @@ def test_saved_host_explicit_policy_and_secret_safe_representation() -> None:
         ("PULSEIQ_CURSOR_SIGNING_KEY_B64", "bad"),
         ("PULSEIQ_LOGIN_BINDING_KEY_B64", _secret(b"s")),
         ("PULSEIQ_CURSOR_SIGNING_KEY_B64", _secret(b"l")),
+        ("PULSEIQ_FILENAME_BINDING_KEY_B64", _secret(b"l")),
         ("PULSEIQ_OIDC_MFA_AMR_VALUES", ""),
         ("PULSEIQ_OIDC_MFA_AMR_VALUES", "mfa,mfa"),
         ("PULSEIQ_OIDC_MFA_AMR_VALUES", "mfa, OTP"),

@@ -1,11 +1,13 @@
 """Request-role exact-source reads against the disposable PostgreSQL fixture."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from uuid import uuid4
 
 import psycopg
 import pytest
+from asgi_helpers import request as asgi_request
 from psycopg_pool import ConnectionPool
 from test_postgres_identity_rls import (
     ACTOR_B,
@@ -25,12 +27,13 @@ from test_postgres_identity_rls import (
 )
 
 from pulseiq.datasets.activation_postgres import PostgresActivationRepository
-from pulseiq.datasets.activation_service import ActivationScope
+from pulseiq.datasets.activation_service import ActivateDataset, ActivationScope, DatasetActivationService
 from pulseiq.datasets.active_analysis import ActiveAnalysisError, ValidatedAnalysisReader
 from pulseiq.datasets.active_analysis_postgres import PostgresAnalysisContextReader
 from pulseiq.datasets.contracts import DatasetCapability
 from pulseiq.datasets.validation import DatasetValidationHandler
 from pulseiq.datasets.validation_postgres import PostgresDatasetValidationRepository
+from pulseiq.http_security import HttpSecurityPolicy
 from pulseiq.identity import (
     AuthenticatedActor,
     AuthorizationService,
@@ -38,8 +41,11 @@ from pulseiq.identity import (
     Permission,
     PostgresIdentityRepository,
 )
+from pulseiq.identity.web import BrowserSessionCodec, BrowserSessionKey, BrowserSessionPolicy
 from pulseiq.ingestion import normalize_csv_to_parquet
 from pulseiq.jobs import ImportJobClaim
+from pulseiq.rate_limit import InMemoryRateLimitStore, RateLimitService
+from pulseiq.saved_analysis_api import create_saved_analysis_application, postgres_saved_analysis_services
 
 
 def test_request_context_reads_exact_mapping_and_isolates_reused_pool(migrated_database: str) -> None:
@@ -213,12 +219,95 @@ def test_request_context_reads_exact_mapping_and_isolates_reused_pool(migrated_d
         with pytest.raises(ActiveAnalysisError):
             # Dataset curation grants do not silently imply analytical access.
             reader.read(actor, scope, source.run, capability=DatasetCapability.CUSTOMER_ANALYTICS)
+        activation = DatasetActivationService(
+            PostgresActivationRepository(pool, database_scope), authorization, clock=lambda: now
+        )
+        command = ActivateDataset(
+            actor,
+            scope,
+            run_id,
+            version,
+            mapping,
+            artifact.parquet_sha256,
+            artifact.schema_fingerprint,
+            (DatasetCapability.CUSTOMER_ANALYTICS,),
+            0,
+            str(uuid4()),
+            "Reviewed the customer source before analysis.",
+        )
+        selected = activation.activate(command).decision
         with psycopg.connect(migrated_database, autocommit=True) as connection:
             connection.execute("UPDATE pulseiq.memberships SET role='analyst' WHERE membership_id=%s", (MEMBERSHIP_E,))
         result = reader.read(actor, scope, source.run, capability=DatasetCapability.CUSTOMER_ANALYTICS)
         assert result.dataframe.to_dict("list") == {"customer_id": ["0001", "0002"]}
         assert result.run.artifact_sha256 == artifact.parquet_sha256
         assert result.mapping.mapping_version_id == mapping
+        # Exercise the actual HTTP composition over real request-role repositories
+        # and exact object bytes, not a browser-supplied frame or fake snapshot.
+        origin = "https://app.pulseiq.africa"
+        codec = BrowserSessionCodec(
+            BrowserSessionKey("integration", b"a" * 32, b"b" * 32),
+            policy=BrowserSessionPolicy(frozenset({origin})),
+        )
+        base = f"/api/v1/organizations/{ORG_A}/workspaces/{WORKSPACE_A}/datasets/{dataset}/analysis"
+        cookie = codec.issue(actor, now=now).set_cookie.split(";", 1)[0]
+        app = create_saved_analysis_application(
+            services=postgres_saved_analysis_services(pool, storage, clock=lambda: now),
+            sessions=codec,
+            limits=RateLimitService(InMemoryRateLimitStore(), subject_pepper=b"c" * 32, clock=lambda: now),
+            security=HttpSecurityPolicy(origin, frozenset({origin})),
+            clock=lambda: now,
+        )
+
+        def request(suffix: str):
+            return asgi_request(app, base + suffix, cookie=cookie)
+
+        query = "?capability=customer_analytics"
+        status, headers, snapshot = request("/snapshot" + query)
+        assert status == 200 and headers["cache-control"] == "no-store, private"
+        assert snapshot["lineage"]["activation_id"] == selected.activation_id
+        assert snapshot["lineage"]["dataset_version_id"] == version
+        assert snapshot["lineage"]["mapping_version_id"] == mapping
+        assert snapshot["lineage"]["validation_run_id"] == run_id
+        assert snapshot["lineage"]["artifact_sha256"] == artifact.parquet_sha256
+        customer_metric = next(item for item in snapshot["metrics"] if item["metric_id"] == "unique_customers")
+        assert customer_metric["value"] == 2
+        assert "dataframe" not in snapshot and '"0001"' not in json.dumps(snapshot)
+        status, _, review = request("/review" + query)
+        assert status == 200 and selected.activation_id in review and ">0001<" not in review
+        report_query = query + f"&activation={selected.activation_id}&revision=1"
+        status, headers, report = request("/report" + report_query)
+        assert status == 200 and "attachment" in headers["content-disposition"]
+        assert artifact.parquet_sha256 in report and ">0001<" not in report
+        assert request("/report" + report_query + "&format=json")[0] == 200
+        assert request("/snapshot?capability=transaction_analytics")[0] == 422
+
+        with psycopg.connect(migrated_database, autocommit=True) as connection:
+            connection.execute(
+                "UPDATE pulseiq.memberships SET role='data_steward' WHERE membership_id=%s", (MEMBERSHIP_E,)
+            )
+        # A replacement decision, even on identical bytes, must not satisfy the
+        # original report selection. There is no fallback to the current pointer.
+        from dataclasses import replace
+
+        replacement = activation.activate(replace(command, expected_revision=1, request_id=str(uuid4())))
+        assert replacement.decision.revision == 2
+        with psycopg.connect(migrated_database, autocommit=True) as connection:
+            connection.execute("UPDATE pulseiq.memberships SET role='analyst' WHERE membership_id=%s", (MEMBERSHIP_E,))
+        assert request("/report" + report_query)[0] == 409
+        with psycopg.connect(migrated_database, autocommit=True) as connection:
+            connection.execute(
+                "UPDATE pulseiq.dataset_versions SET status='quarantined',failure_code='test_quarantine' "
+                "WHERE dataset_version_id=%s",
+                (version,),
+            )
+        reads_before_denial = storage.reads
+        assert request("/snapshot" + query)[0] == 422
+        assert storage.reads == reads_before_denial
+        with psycopg.connect(migrated_database, autocommit=True) as connection:
+            connection.execute(
+                "UPDATE pulseiq.dataset_versions SET status='ready' WHERE dataset_version_id=%s", (version,)
+            )
         reads = storage.reads
         with psycopg.connect(migrated_database, autocommit=True) as connection:
             connection.execute(
@@ -227,4 +316,5 @@ def test_request_context_reads_exact_mapping_and_isolates_reused_pool(migrated_d
             )
         with pytest.raises(ActiveAnalysisError):
             reader.read(actor, scope, source.run, capability=DatasetCapability.CUSTOMER_ANALYTICS)
+        assert request("/snapshot" + query)[0] == 403
         assert storage.reads == reads

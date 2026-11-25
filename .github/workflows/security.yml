@@ -46,7 +46,7 @@ jobs:
       - name: Scan Python source
         run: >-
           uv tool run --from bandit==1.9.4 bandit
-          -r app.py src scripts -ll -ii
+          -r app.py src scripts deploy/pilot/storage-contract-probe.py -ll -ii
 
       - name: Scan repository for secrets
         run: | # pragma: allowlist secret

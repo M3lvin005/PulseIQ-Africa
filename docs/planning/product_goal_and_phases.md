@@ -10,6 +10,12 @@ Scope expansion requested on 2026-11-02: serve diverse business functions and so
 
 Core journey: connect → validate → activate → analyze → investigate → act → track outcomes → report.
 
+Implementation checkpoint 2026-11-15: team search/assignment/due views and exact-source
+outcome comparisons, recurring-source scheduler/adapters and a temporary four-module
+business workbench are implemented. See [remaining delivery work](remaining_work.md)
+for the live-service and retained-business boundaries, and
+[release acceptance](release_acceptance.md) for the evidence that still earns done.
+
 ## Default experience — temporary first (accepted 2026-11-03)
 
 Open directly into an anonymous, memory-backed workspace. No login or connected database is required for supported analysis, interactive charts, quality checks, and downloads. Saving is an explicit optional upgrade, not an entry requirement. Existing identity and tenant controls apply to retained/shared workspaces only.

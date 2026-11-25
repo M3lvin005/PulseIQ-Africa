@@ -20,6 +20,22 @@ class MetricId(StrEnum):
     DATA_QUALITY_SCORE = "data_quality_score"
     MISSING_VALUES = "missing_values"
     DUPLICATE_ROWS = "duplicate_rows"
+    SALES_REVENUE = "sales_revenue"
+    SALES_COST = "sales_cost"
+    SALES_GROSS_PROFIT = "sales_gross_profit"
+    SALES_GROSS_MARGIN_PCT = "sales_gross_margin_pct"
+    SALES_UNITS = "sales_units"
+    INVENTORY_ON_HAND = "inventory_on_hand"
+    INVENTORY_REORDER_GAP = "inventory_reorder_gap"
+    INVENTORY_BELOW_REORDER_ITEMS = "inventory_below_reorder_items"
+    INVENTORY_STOCK_VALUE = "inventory_stock_value"
+    OPERATIONS_PLANNED = "operations_planned"
+    OPERATIONS_COMPLETED = "operations_completed"
+    OPERATIONS_ATTAINMENT_PCT = "operations_attainment_pct"
+    OPERATIONS_HOURS = "operations_hours"
+    FINANCE_INFLOW = "finance_inflow"
+    FINANCE_OUTFLOW = "finance_outflow"
+    FINANCE_NET_FLOW = "finance_net_flow"
 
 
 class MetricStatus(StrEnum):

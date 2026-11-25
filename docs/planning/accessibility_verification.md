@@ -1,5 +1,20 @@
 # Rendered Accessibility and Responsive Verification
 
+## Next-phase source checks — 2026-11-15
+
+New business workbench controls use labelled native widgets, named chart-table
+alternatives and formula-safe exports; 10 AppTest tasks cover all four modules,
+filters, source confirmation and session clearing. Saved team/outcome scripts
+have executable filter, cohort and matched-comparison checks. The connections
+screen has a skip link, main landmark, named keyboard-focusable table scroll
+regions, column/row headers, visible focus, status announcements and bounded
+recovery feedback. Its controls pass the shipped Node recovery tests.
+
+These are source/client checks only. The historical rendered observations below
+do not accept the newly added screens. No new browser zoom, screen-reader,
+contrast/reflow render or real-user accessibility acceptance is claimed. Use the
+current `release_acceptance.md` tasks before release.
+
 Date: 2026-08-27  
 Scope: stabilized Streamlit prototype, synthetic data only  
 Standard target: WCAG 2.2 AA; this evidence is not a conformance certification

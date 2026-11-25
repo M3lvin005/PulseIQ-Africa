@@ -39,7 +39,7 @@ from .identity.web import (
 from .postgres import DatabaseScope
 from .rate_limit import RateLimitScope, RateLimitService
 from .saved_outcome_review import saved_outcome_review_html
-from .saved_outcomes import OutcomeError, RecordSavedOutcome, SavedOutcomeService
+from .saved_outcomes import OutcomeError, RecordSavedOutcome, SavedOutcomeService, outcome_cohorts
 from .saved_outcomes_postgres import PostgresOutcomeSourceReader, PostgresSavedOutcomeRepository
 
 _BASE = "/api/v1/organizations/{organization}/workspaces/{workspace}/cases/{case}/outcomes"
@@ -226,6 +226,7 @@ def create_saved_outcome_application(
                             if e.action in (CaseAction.NOTE, CaseAction.START, CaseAction.RESOLVE)
                         ],
                         "observations": [asdict(value) for value in values],
+                        "cohorts": outcome_cohorts(values),
                     },
                     200,
                     request_id,

@@ -14,6 +14,9 @@ from uuid import UUID
 
 import pandas as pd
 
+from .business import DEFINITION_VERSION as BUSINESS_DEFINITION_VERSION
+from .business import DEFINITIONS as BUSINESS_DEFINITIONS
+from .business import BusinessModule, business_snapshot, prepare_business
 from .datasets.activation_service import ActivationScope
 from .datasets.active_analysis import ActiveAnalysis, ActiveAnalysisService
 from .datasets.contracts import DatasetCapability, IssueSeverity
@@ -28,7 +31,35 @@ SUPPORTED_CAPABILITIES = (
     DatasetCapability.TRANSACTION_ANALYTICS,
     DatasetCapability.CUSTOMER_ANALYTICS,
     DatasetCapability.REPAYMENT_ANALYTICS,
+    DatasetCapability.SALES_ANALYTICS,
+    DatasetCapability.INVENTORY_ANALYTICS,
+    DatasetCapability.OPERATIONS_ANALYTICS,
+    DatasetCapability.FINANCE_ANALYTICS,
 )
+_BUSINESS_MODULES: dict[DatasetCapability, BusinessModule] = {
+    DatasetCapability.SALES_ANALYTICS: BusinessModule.SALES,
+    DatasetCapability.INVENTORY_ANALYTICS: BusinessModule.INVENTORY,
+    DatasetCapability.OPERATIONS_ANALYTICS: BusinessModule.OPERATIONS,
+    DatasetCapability.FINANCE_ANALYTICS: BusinessModule.FINANCE,
+}
+_BUSINESS_METRIC_IDS: dict[str, MetricId] = {
+    "revenue": MetricId.SALES_REVENUE,
+    "cost": MetricId.SALES_COST,
+    "gross_profit": MetricId.SALES_GROSS_PROFIT,
+    "gross_margin_pct": MetricId.SALES_GROSS_MARGIN_PCT,
+    "units": MetricId.SALES_UNITS,
+    "on_hand": MetricId.INVENTORY_ON_HAND,
+    "reorder_gap": MetricId.INVENTORY_REORDER_GAP,
+    "below_reorder_items": MetricId.INVENTORY_BELOW_REORDER_ITEMS,
+    "stock_value": MetricId.INVENTORY_STOCK_VALUE,
+    "planned": MetricId.OPERATIONS_PLANNED,
+    "completed": MetricId.OPERATIONS_COMPLETED,
+    "attainment_pct": MetricId.OPERATIONS_ATTAINMENT_PCT,
+    "hours": MetricId.OPERATIONS_HOURS,
+    "inflow": MetricId.FINANCE_INFLOW,
+    "outflow": MetricId.FINANCE_OUTFLOW,
+    "net_flow": MetricId.FINANCE_NET_FLOW,
+}
 
 
 class SavedAnalysisError(ValueError):
@@ -144,6 +175,32 @@ class SavedAnalysisService:
         generated = self._clock()
         if generated.tzinfo is None or generated.utcoffset() is None:
             raise ValueError("Analysis clock must be timezone-aware.")
+        reference = (
+            f"dataset:{scope.dataset_id}/version:{run.dataset_version_id}/run:{run.validation_run_id}"
+            f"/activation:{decision.activation_id}@{decision.revision}"
+        )
+        warnings = tuple(
+            AnalysisWarning(
+                ordinal,
+                issue.code,
+                issue.message,
+                issue.recovery,
+                ordinal in active.eligibility.acknowledged_warning_ordinals,
+            )
+            for ordinal, issue in enumerate(run.assessment.issues, start=1)
+            if issue.severity is IssueSeverity.WARN and ordinal in active.eligibility.warning_issue_ordinals
+        )
+        if capability in _BUSINESS_MODULES:
+            snapshot = _build_business_saved_snapshot(
+                loaded=loaded,
+                scope=scope,
+                capability=capability,
+                generated=generated,
+                reference=reference,
+                warnings=warnings,
+            )
+            self._sources.confirm(actor, scope, active, capability=capability, permission=permission)
+            return snapshot
         currency, monetary_reason, monetary_semantics = _monetary_context(loaded)
         # The calculator only receives an empty currency column if a confirmed
         # currency interpretation is unavailable. It cannot infer one from a
@@ -152,10 +209,6 @@ class SavedAnalysisService:
         if monetary_reason and "currency" in calculation_frame:
             calculation_frame["currency"] = pd.Series(pd.NA, index=frame.index, dtype="string")
         calculated = calculate_portfolio_metrics(calculation_frame, currency=currency, generated_at=generated)
-        reference = (
-            f"dataset:{scope.dataset_id}/version:{run.dataset_version_id}/run:{run.validation_run_id}"
-            f"/activation:{decision.activation_id}@{decision.revision}"
-        )
         required = {
             MetricId.TRANSACTION_VALUE: DatasetCapability.TRANSACTION_ANALYTICS,
             MetricId.AVERAGE_TRANSACTION_VALUE: DatasetCapability.TRANSACTION_ANALYTICS,
@@ -212,21 +265,16 @@ class SavedAnalysisService:
                     for row in evidence.monthly.itertuples(index=False)
                 )
                 excluded = evidence.excluded_records
+                values = [item.transaction_value for item in monthly if item.transaction_value is not None]
+                if values and (
+                    any(not math.isfinite(value) for value in values)
+                    or not math.isfinite(max(0, *values) - min(0, *values))
+                ):
+                    raise SavedAnalysisError("analysis_numeric_range")
                 if not monthly:
                     trend_reason = "No usable transaction dates and amounts are available for a monthly trend."
             except ValueError:
                 trend_reason = "This source cannot provide a bounded monthly comparison with its confirmed fields."
-        warnings = tuple(
-            AnalysisWarning(
-                ordinal,
-                issue.code,
-                issue.message,
-                issue.recovery,
-                ordinal in active.eligibility.acknowledged_warning_ordinals,
-            )
-            for ordinal, issue in enumerate(run.assessment.issues, start=1)
-            if issue.severity is IssueSeverity.WARN and ordinal in active.eligibility.warning_issue_ordinals
-        )
         self._sources.confirm(actor, scope, active, capability=capability, permission=permission)
         return SavedPortfolioSnapshot(
             SAVED_ANALYSIS_VERSION,
@@ -314,3 +362,117 @@ def _monetary_context(loaded: ActiveAnalysis) -> tuple[str | None, str | None, s
     if len(distinct) != 1 or re.fullmatch(r"[A-Z]{3}", str(distinct[0])) is None:
         return None, "Transactions contain mixed or invalid currency codes.", semantics
     return str(distinct[0]), None, semantics
+
+
+def _build_business_saved_snapshot(
+    *,
+    loaded: ActiveAnalysis,
+    scope: ActivationScope,
+    capability: DatasetCapability,
+    generated: datetime,
+    reference: str,
+    warnings: tuple[AnalysisWarning, ...],
+) -> SavedPortfolioSnapshot:
+    module = _BUSINESS_MODULES[capability]
+    definition = BUSINESS_DEFINITIONS[module]
+    active, frame = loaded.active, loaded.dataframe
+    decision, run = active.decision, active.source.run
+    expected_fields = set(definition.required) | set(definition.optional)
+    mappings = {col: col for col in frame.columns if col in expected_fields}
+    currency: str | None = None
+    for field in loaded.mapping.fields:
+        if field.currency_mode is CurrencyMode.FIXED and field.currency_code:
+            currency = field.currency_code
+            break
+    try:
+        evidence = prepare_business(
+            frame,
+            module=module,
+            mappings=mappings,
+            currency=currency,
+            quantity_unit="units",
+        )
+        snap = business_snapshot(evidence)
+    except ValueError as exc:
+        raise SavedAnalysisError("analysis_business_unavailable") from exc
+
+    quality_status = (
+        MetricQualityStatus.WARN if active.eligibility.warning_issue_ordinals else MetricQualityStatus.HEALTHY
+    )
+    monetary_fields = {"revenue", "cost", "gross_profit", "stock_value", "inflow", "outflow", "net_flow"}
+    metrics: list[MetricValue] = []
+    for name, val in snap.metrics.items():
+        metric_id = _BUSINESS_METRIC_IDS.get(name)
+        if metric_id is None:
+            continue
+        is_money = name in monetary_fields
+        unit = "currency" if is_money else ("percent" if name.endswith("_pct") else "units")
+        status = MetricStatus.AVAILABLE if val is not None else MetricStatus.UNAVAILABLE
+        metrics.append(
+            MetricValue(
+                metric_id=metric_id,
+                label=f"{definition.title}: {name.replace('_', ' ')}",
+                status=status,
+                value=float(val) if val is not None else None,
+                unit=unit,
+                definition_version=BUSINESS_DEFINITION_VERSION,
+                source_reference=reference,
+                source_fields=tuple(sorted(mappings)),
+                quality_status=quality_status if status is MetricStatus.AVAILABLE else MetricQualityStatus.BLOCKED,
+                currency=currency if is_money else None,
+                unavailable_reason=None
+                if status is MetricStatus.AVAILABLE
+                else "Required optional field or denominator is unavailable.",
+                recovery=None
+                if status is MetricStatus.AVAILABLE
+                else "Confirm the corresponding optional field or non-zero denominator.",
+            )
+        )
+    primary = definition.primary
+    monthly = tuple(
+        MonthlyObservation(
+            str(row["month"]),
+            None if pd.isna(row[primary]) else float(row[primary]),
+            len(snap.records[snap.records["month"].eq(str(row["month"]))]),
+        )
+        for _, row in snap.monthly.iterrows()
+    )
+    return SavedPortfolioSnapshot(
+        SAVED_ANALYSIS_VERSION,
+        generated,
+        capability.value,
+        AnalysisLineage(
+            scope.organization_id,
+            scope.workspace_id,
+            scope.dataset_id,
+            decision.activation_id,
+            decision.revision,
+            run.validation_run_id,
+            run.dataset_version_id,
+            run.mapping_version_id,
+            run.artifact_sha256,
+            run.schema_fingerprint,
+            run.validation_policy_version,
+            run.assessment.definition_version,
+            active.eligibility.policy_version,
+            tuple(item.value for item in decision.eligibility.capabilities),
+            decision.activated_at,
+            run.completed_at,
+            active.eligibility.evaluated_at,
+            evidence.source_reference,
+        ),
+        tuple(metrics),
+        warnings,
+        currency,
+        f"Business module: {definition.title}. {definition.grain}",
+        monthly,
+        None if monthly else "No usable monthly observations.",
+        0,
+        COMPARISON_VERSION,
+        (
+            definition.description,
+            "Missing calendar months remain unavailable; no zero values or annualized estimates are invented.",
+            "Amounts retain the confirmed unit and currency; no exchange conversion is performed.",
+            "Warning acknowledgements retain the original findings and quality score.",
+        ),
+    )

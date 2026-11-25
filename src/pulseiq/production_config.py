@@ -328,7 +328,16 @@ class SavedHostConfig:
     normalized_bucket: str
     aws_region: str
     expected_bucket_owner: str
+    filename_binding_key: bytes = field(repr=False)
     oidc_client_secret: str | None = field(default=None, repr=False)
+
+
+def saved_workspace_entry_url(environment: Mapping[str, str]) -> str | None:
+    """Optional navigation only; never initializes storage or transfers session data."""
+    value = environment.get("PULSEIQ_SAVED_APP_ORIGIN", "").strip()
+    invalid: list[str] = []
+    origin = _validate_origin(value, "PULSEIQ_SAVED_APP_ORIGIN", invalid)
+    return origin + "/saved" if origin and not invalid else None
 
 
 def load_saved_host_config(environment: Mapping[str, str]) -> SavedHostConfig:
@@ -355,12 +364,12 @@ def load_saved_host_config(environment: Mapping[str, str]) -> SavedHostConfig:
         tenant, auth = urlsplit(security.database_url), urlsplit(auth_url)
         if (tenant.hostname, tenant.port, tenant.path) != (auth.hostname, auth.port, auth.path):
             invalid.append("PULSEIQ_AUTH_DATABASE_URL")
-    key_names = ("PULSEIQ_LOGIN_BINDING_KEY_B64", "PULSEIQ_CURSOR_SIGNING_KEY_B64")
+    key_names = ("PULSEIQ_LOGIN_BINDING_KEY_B64", "PULSEIQ_CURSOR_SIGNING_KEY_B64", "PULSEIQ_FILENAME_BINDING_KEY_B64")
     keys = tuple(_decode_secret(environment.get(name, ""), name, invalid) for name in key_names)
     for name, key in zip(key_names, keys, strict=True):
         if not key or key in (security.session_signing_key, security.csrf_key, security.rate_limit_pepper):
             invalid.append(name)
-    if keys[0] == keys[1]:
+    if len(set(keys)) != len(keys):
         invalid.extend(key_names)
     markers = environment.get("PULSEIQ_OIDC_MFA_AMR_VALUES", "").split(",")
     if not markers or any(not re.fullmatch(r"[a-z0-9:_-]{1,32}", marker) for marker in markers):
@@ -378,14 +387,18 @@ def load_saved_host_config(environment: Mapping[str, str]) -> SavedHostConfig:
     owner = environment.get("PULSEIQ_EXPECTED_BUCKET_OWNER", "")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", bucket):
         invalid.append("PULSEIQ_NORMALIZED_BUCKET")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", security.quarantine_bucket):
+        invalid.append("PULSEIQ_QUARANTINE_BUCKET")
     if not re.fullmatch(r"[a-z]{2}(?:-[a-z]+){1,2}-[1-9]", region):
+        invalid.append("PULSEIQ_AWS_REGION")
+    if region.startswith("cn-"):
         invalid.append("PULSEIQ_AWS_REGION")
     if not re.fullmatch(r"[0-9]{12}", owner):
         invalid.append("PULSEIQ_EXPECTED_BUCKET_OWNER")
     if invalid:
         raise ProductionConfigurationError(tuple(invalid))
     return SavedHostConfig(
-        security, auth_url, keys[0], keys[1], frozenset(markers), bucket, region, owner, secret or None
+        security, auth_url, keys[0], keys[1], frozenset(markers), bucket, region, owner, keys[2], secret or None
     )
 
 

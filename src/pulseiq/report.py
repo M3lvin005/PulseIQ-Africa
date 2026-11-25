@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from html import escape as html_escape
 from io import BytesIO
+from typing import Any
 
 import pandas as pd
 from reportlab.lib import colors
@@ -306,3 +307,149 @@ def _cell(value: object, *, header: bool = False) -> Paragraph:
         textColor=colors.HexColor("#0B1739"),
     )
     return Paragraph(html_escape(str(value)), style)
+
+
+def _saved_page_footer(canvas: Canvas, document: BaseDocTemplate) -> None:
+    canvas.saveState()
+    canvas.setFont("Helvetica", 8)
+    canvas.setFillColor(colors.HexColor("#526174"))
+    canvas.drawString(document.leftMargin, 0.3 * inch, "PulseIQ Africa | Governed Saved Report")
+    canvas.drawRightString(letter[0] - document.rightMargin, 0.3 * inch, f"Page {document.page}")
+    canvas.restoreState()
+
+
+def build_saved_analysis_pdf(
+    snapshot: dict[str, Any],
+    *,
+    snapshot_sha256: str,
+    report_id: str | None = None,
+    created_at: str | None = None,
+) -> bytes:
+    """Build a deterministic, aggregate-only PDF from a saved portfolio snapshot."""
+
+    buffer = BytesIO()
+    document = SimpleDocTemplate(
+        buffer,
+        pagesize=letter,
+        rightMargin=0.62 * inch,
+        leftMargin=0.62 * inch,
+        topMargin=0.58 * inch,
+        bottomMargin=0.58 * inch,
+        title="PulseIQ Saved Portfolio Report",
+    )
+    styles = getSampleStyleSheet()
+    title = ParagraphStyle(
+        "SavedPulseTitle",
+        parent=styles["Title"],
+        fontName="Helvetica-Bold",
+        fontSize=19,
+        leading=23,
+        textColor=colors.HexColor("#102033"),
+        spaceAfter=8,
+    )
+    h2 = ParagraphStyle(
+        "SavedPulseHeading",
+        parent=styles["Heading2"],
+        fontName="Helvetica-Bold",
+        fontSize=12,
+        leading=15,
+        textColor=colors.HexColor("#0D5C63"),
+        spaceBefore=12,
+        spaceAfter=6,
+    )
+    body = ParagraphStyle(
+        "SavedPulseBody", parent=styles["BodyText"], fontSize=9.5, leading=13, textColor=colors.HexColor("#182B3A")
+    )
+    small = ParagraphStyle("SavedPulseSmall", parent=body, fontSize=8.5, leading=11)
+
+    lineage = snapshot.get("lineage", {})
+    story: list[object] = [
+        _p("PulseIQ Saved Portfolio Report", title),
+        _p(
+            f"Capability: {snapshot.get('selected_capability', '')} · "
+            f"Dataset version: {lineage.get('dataset_version_id', '')} · "
+            f"Activation revision: {lineage.get('activation_revision', '')}",
+            small,
+        ),
+        _p(f"Generated: {snapshot.get('generated_at', '')} · Snapshot SHA-256: {snapshot_sha256}", small),
+    ]
+    if report_id:
+        saved_line = f"Retained report ID: {report_id}"
+        if created_at:
+            saved_line += f" · Retained at: {created_at}"
+        story.append(_p(saved_line, small))
+    story.append(Spacer(1, 0.1 * inch))
+
+    metric_rows: list[list[object]] = [["Metric", "Value", "Unit", "Quality", "Definition", "Interpretation"]]
+    for metric in snapshot.get("metrics", ()):
+        status = metric.get("status")
+        raw_value = metric.get("value")
+        shown = "Unavailable" if status == "unavailable" or raw_value is None else str(raw_value)
+        unit = metric.get("currency") or metric.get("unit") or ""
+        explanation = metric.get("unavailable_reason") or ""
+        if metric.get("recovery"):
+            explanation = f"{explanation} {metric['recovery']}".strip()
+        metric_rows.append(
+            [
+                metric.get("label", ""),
+                shown,
+                unit,
+                metric.get("quality_status", ""),
+                metric.get("definition_version", ""),
+                explanation,
+            ]
+        )
+    story.append(_p("Metric Evidence", h2))
+    story.append(
+        _table(metric_rows, widths=[1.35 * inch, 0.85 * inch, 0.65 * inch, 0.75 * inch, 1.05 * inch, 2.55 * inch])
+    )
+
+    story.append(_p("Monthly Transaction Observations", h2))
+    trend_reason = snapshot.get("trend_unavailable_reason")
+    if trend_reason:
+        story.append(_p(str(trend_reason), body))
+    else:
+        currency = snapshot.get("monetary_currency") or "currency unavailable"
+        story.append(_p(str(snapshot.get("monetary_semantics", "")), small))
+        excluded_count = snapshot.get("trend_excluded_records", 0)
+        story.append(_p(f"Observed transaction value ({currency}). Excluded records: {excluded_count}.", small))
+        monthly_rows: list[list[object]] = [["Month", "Transaction value", "Records"]]
+        for item in snapshot.get("monthly", ()):
+            tx_val = item.get("transaction_value")
+            records = item.get("records")
+            monthly_rows.append(
+                [
+                    item.get("month", ""),
+                    "Unavailable" if tx_val is None else str(tx_val),
+                    "Unavailable" if records is None else str(records),
+                ]
+            )
+        story.append(_table(monthly_rows, widths=[2.2 * inch, 2.6 * inch, 2.4 * inch]))
+
+    story.append(_p("Original Warnings", h2))
+    warnings = snapshot.get("warnings", ())
+    if not warnings:
+        story.append(_p("No relevant validation warnings were recorded.", body))
+    else:
+        for item in warnings:
+            ack = "Acknowledged" if item.get("acknowledged_at_evaluation") else "Not acknowledged"
+            story.append(
+                _p(
+                    f"Issue {item.get('issue_ordinal')}: {item.get('rule_id')} — {item.get('message')} "
+                    f"{item.get('recovery')} ({ack} at source evaluation).",
+                    small,
+                )
+            )
+
+    story.append(_p("Source and Lineage", h2))
+    lineage_rows: list[list[object]] = [["Field", "Value"]]
+    for key, value in lineage.items():
+        lineage_rows.append([str(key).replace("_", " ").title(), str(value)])
+    story.append(_table(lineage_rows, widths=[2.2 * inch, 5.0 * inch]))
+
+    story.append(_p("Disclosures", h2))
+    for item in snapshot.get("disclosures", ()):
+        story.append(_p(f"- {item}", small))
+
+    document.build(story, onFirstPage=_saved_page_footer, onLaterPages=_saved_page_footer)
+    return buffer.getvalue()

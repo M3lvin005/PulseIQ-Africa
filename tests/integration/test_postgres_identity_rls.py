@@ -2778,6 +2778,7 @@ def _assert_saved_case_workflow(admin_dsn: str, run_id: str, now: datetime) -> N
         CaseAction,
         CaseDisposition,
         CaseError,
+        CaseFilters,
         CaseScope,
         CaseStatus,
         ChangeSavedCase,
@@ -2824,6 +2825,7 @@ def _assert_saved_case_workflow(admin_dsn: str, run_id: str, now: datetime) -> N
                 ValidationEvidenceService(PostgresValidationEvidenceRepository(pool, database_scope), authorization),
                 clock=lambda: now + timedelta(seconds=8),
                 directory=repository,
+                search_directory=repository,
             )
 
         command = CreateSavedCase(
@@ -2840,6 +2842,17 @@ def _assert_saved_case_workflow(admin_dsn: str, run_id: str, now: datetime) -> N
         page = service(ACTOR_E).list_cases(actors[ACTOR_E], scope, limit=1)
         assert len(page) == 1 and page[0].case_id == created.case_id and page[0].owner_label == "Source steward"
         assert page[0].finding
+        for filters, expected in (
+            (CaseFilters(query=created.case_id, owner="mine", status="open", due="undated"), True),
+            (CaseFilters(query=created.case_id, due="overdue"), False),
+            (CaseFilters(query="%' OR 1=1 --"), False),
+            (CaseFilters(query=created.case_id, status="resolved"), False),
+        ):
+            found = service(ACTOR_E).search_cases(actors[ACTOR_E], scope, filters=filters)
+            assert any(item.case_id == created.case_id for item in found) is expected
+        assert not service(ACTOR_C).search_cases(
+            actors[ACTOR_C], scope, filters=CaseFilters(query=created.case_id, owner="mine")
+        )
         position = f"{page[0].created_at.isoformat()}|{page[0].case_id}"
         assert (
             service(ACTOR_E).list_cases(actors[ACTOR_E], scope, after=position, limit=1)[0].case_id != created.case_id
@@ -2868,6 +2881,7 @@ def _assert_saved_case_workflow(admin_dsn: str, run_id: str, now: datetime) -> N
                 "Assign source follow-up to a current verified reviewer.",
                 str(uuid4()),
                 owner_actor_id=ACTOR_C,
+                due_date=now.date(),
             )
         )
         started = service(ACTOR_C).change(
@@ -2882,6 +2896,11 @@ def _assert_saved_case_workflow(admin_dsn: str, run_id: str, now: datetime) -> N
             )
         )
         assert assigned.current.owner_actor_id == ACTOR_C
+        for due in ("today", "week"):
+            found = service(ACTOR_C).search_cases(
+                actors[ACTOR_C], scope, filters=CaseFilters(query=created.case_id, owner="mine", due=due)
+            )
+            assert len(found) == 1 and found[0].case_id == created.case_id
         with pytest.raises(CaseError) as own:
             service(ACTOR_C).change(
                 ChangeSavedCase(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 import time
 from hashlib import sha256
@@ -22,6 +23,7 @@ from pulseiq.analytics import (
 from pulseiq.anomaly import RULE_DEFINITIONS, RULESET_VERSION, anomaly_summary, detect_anomalies, rule_coverage
 from pulseiq.assistant import answer_question
 from pulseiq.brand import BRAND_ICON
+from pulseiq.business_ui import render_business_modules
 from pulseiq.data import load_demo_data
 from pulseiq.datasets import DatasetCapability, IssueSeverity, assess_dataset
 from pulseiq.exports import safe_csv_bytes
@@ -44,6 +46,7 @@ from pulseiq.portfolio_metrics import (
     calculate_portfolio_metrics,
 )
 from pulseiq.privacy import DEMO_PRIVACY_POLICY
+from pulseiq.production_config import saved_workspace_entry_url
 from pulseiq.report import build_report_html, build_report_pdf
 from pulseiq.ui import (
     THEME_MODES,
@@ -52,9 +55,11 @@ from pulseiq.ui import (
     mobile_navigation,
     render_chart_data_table,
     render_dataset_assessment,
+    render_decision_banner,
     render_evidence_inspector,
     render_governed_metric,
     render_job_progress,
+    render_plain_summary,
     render_semantic_table,
     render_skeleton,
     render_theme_switcher,
@@ -63,6 +68,7 @@ from pulseiq.ui import (
     require_dataset_capability,
     require_dataset_message,
     sidebar_brand,
+    style_chart,
     value_card,
 )
 from pulseiq.ui_models import JobProgress, JobState
@@ -75,12 +81,13 @@ st.set_page_config(
 )
 
 px.defaults.template = "plotly_white"
-px.defaults.color_discrete_sequence = ["#3154F5", "#35BFEA", "#0B1739", "#087A5B", "#E7B957", "#D66B63"]
+px.defaults.color_discrete_sequence = ["#087A5B", "#0E7490", "#0B2D26", "#E7B957", "#B9382F", "#34D399"]
 
 NAV_OPTIONS = (
     "Home",
     "Upload Data",
     "Dashboard",
+    "Business Modules",
     "Prediction",
     "Anomaly Detection",
     "Investigations",
@@ -92,6 +99,7 @@ NAV_LABELS = {
     "Home": "Overview",
     "Upload Data": "Data workspace",
     "Dashboard": "Portfolio",
+    "Business Modules": "Business modules",
     "Prediction": "Model exploration",
     "Anomaly Detection": "Risk review",
     "Investigations": "Investigations",
@@ -163,7 +171,12 @@ def render_temporary_workspace() -> None:
             "Clear removes this session's working data and resets its controls. "
             "It does not erase copies already downloaded."
         )
-        st.caption("Connected storage and saved workspaces are planned as optional features.")
+        saved_entry = saved_workspace_entry_url(os.environ)
+        if saved_entry:
+            st.link_button("Open optional saved workspaces", saved_entry, width="stretch")
+            st.caption("Opens the separate saved app. Your temporary data is not transferred.")
+        else:
+            st.caption("Optional saved workspaces require a configured saved-app connection.")
 
 
 def get_data() -> pd.DataFrame | None:
@@ -308,16 +321,155 @@ def page_landing() -> None:
         st.rerun()
 
 
+def _decision_summary(
+    assessment: object,
+    metrics: object,
+    anomalies: pd.DataFrame | None,
+    total_rows: int,
+) -> tuple[str, str, str]:
+    """Compute a direct, data-driven business conclusion and plain-English reason."""
+
+    from pulseiq.datasets import DatasetAssessment
+    from pulseiq.portfolio_metrics import PortfolioMetrics
+
+    assert isinstance(assessment, DatasetAssessment)
+    assert isinstance(metrics, PortfolioMetrics)
+    blocking_count = sum(issue.severity is IssueSeverity.BLOCK for issue in assessment.issues)
+    warning_count = sum(issue.severity is IssueSeverity.WARN for issue in assessment.issues)
+    flagged_count = (
+        int(anomalies.loc[anomalies["is_suspicious"]].shape[0])
+        if anomalies is not None and not anomalies.empty and "is_suspicious" in anomalies.columns
+        else 0
+    )
+    if blocking_count:
+        return (
+            "Fix data gaps first",
+            f"{blocking_count} blocking validation issue(s) prevent reliable portfolio conclusions. "
+            "Open Data workspace to resolve the affected fields.",
+            "is-blocked",
+        )
+    repay_metric = metrics.metric(MetricId.NON_DEFAULT_OUTCOME_SHARE)
+    tx_metric = metrics.metric(MetricId.TRANSACTION_VALUE)
+    repay_share = (
+        float(repay_metric.value)
+        if repay_metric.status is MetricStatus.AVAILABLE and repay_metric.value is not None
+        else None
+    )
+    volume_text = (
+        f"{tx_metric.currency or ''} {float(tx_metric.value):,.0f}".strip()
+        if tx_metric.status is MetricStatus.AVAILABLE and tx_metric.value is not None
+        else ""
+    )
+    top_reason = ""
+    if flagged_count and anomalies is not None and "suspicious_category" in anomalies.columns:
+        flagged_rows = anomalies.loc[anomalies["is_suspicious"], "suspicious_category"].dropna()
+        if not flagged_rows.empty:
+            top_reason = f" Top risk driver: {flagged_rows.value_counts().index[0]}."
+
+    if repay_share is not None and repay_share < 85.0:
+        flagged_pct = (flagged_count / total_rows * 100.0) if total_rows else 0.0
+        return (
+            "Elevated risk · tighten review",
+            f"Only {repay_share:.1f}% of records are non-defaulted ({volume_text}), with "
+            f"{flagged_count:,} flagged records ({flagged_pct:.1f}%).{top_reason}",
+            "is-blocked",
+        )
+    if flagged_count or warning_count:
+        share = (flagged_count / total_rows * 100.0) if total_rows else 0.0
+        repay_note = f"{repay_share:.1f}% non-defaulted" if repay_share is not None else "Core checks passed"
+        return (
+            "Strong core · watch flagged items",
+            f"Portfolio looks healthy overall ({repay_note}{(' · ' + volume_text) if volume_text else ''}), "
+            f"with {flagged_count:,} records ({share:.1f}%) flagged for closer inspection.{top_reason}",
+            "is-warning",
+        )
+    return (
+        "Healthy & ready",
+        f"All {total_rows:,} records passed quality checks with 0 risk-rule flags"
+        f"{(' (' + volume_text + ')') if volume_text else ''}.",
+        "is-ready",
+    )
+
+
+def _plain_english_summary(
+    data: pd.DataFrame,
+    assessment: object,
+    metrics: object,
+    anomalies: pd.DataFrame | None,
+) -> list[str]:
+    """Summarize data health, portfolio performance, and risk in everyday language."""
+
+    from pulseiq.datasets import DatasetAssessment
+    from pulseiq.portfolio_metrics import PortfolioMetrics
+
+    assert isinstance(assessment, DatasetAssessment)
+    assert isinstance(metrics, PortfolioMetrics)
+    bullets: list[str] = []
+
+    blocking_count = sum(issue.severity is IssueSeverity.BLOCK for issue in assessment.issues)
+    warning_count = sum(issue.severity is IssueSeverity.WARN for issue in assessment.issues)
+    if blocking_count:
+        bullets.append(
+            f"Data health: Needs attention — {blocking_count} blocking issue(s) found across {len(data):,} rows "
+            f"(quality score {assessment.composite_score:.1f}%). Fix those before relying on totals."
+        )
+    elif warning_count:
+        bullets.append(
+            f"Data health: Good overall ({assessment.composite_score:.1f}% quality across {len(data):,} records), "
+            f"with {warning_count} minor warning(s) to keep in mind."
+        )
+    else:
+        bullets.append(
+            f"Data health: Clean and ready ({assessment.composite_score:.1f}% quality across {len(data):,} records)."
+        )
+
+    tx_metric = metrics.metric(MetricId.TRANSACTION_VALUE)
+    cust_metric = metrics.metric(MetricId.UNIQUE_CUSTOMERS)
+    avg_metric = metrics.metric(MetricId.AVERAGE_TRANSACTION_VALUE)
+    repay_metric = metrics.metric(MetricId.NON_DEFAULT_OUTCOME_SHARE)
+    if tx_metric.status is MetricStatus.AVAILABLE and tx_metric.value is not None:
+        ccy = tx_metric.currency or ""
+        perf = f"Portfolio volume: {ccy} {float(tx_metric.value):,.0f}".strip()
+        if cust_metric.status is MetricStatus.AVAILABLE and cust_metric.value is not None:
+            perf += f" across {int(cust_metric.value):,} unique customers"
+        if avg_metric.status is MetricStatus.AVAILABLE and avg_metric.value is not None:
+            perf += f" (average {ccy} {float(avg_metric.value):,.0f} per record)"
+        perf += "."
+        if repay_metric.status is MetricStatus.AVAILABLE and repay_metric.value is not None:
+            share = float(repay_metric.value)
+            outlook = "healthy repayment performance" if share >= 85 else "elevated default pressure"
+            perf += f" {share:.1f}% of records are non-defaulted, pointing to {outlook}."
+        bullets.append(perf)
+
+    if "segment" in data.columns and not data["segment"].dropna().empty:
+        top_seg = str(data["segment"].dropna().value_counts().index[0])
+        region_part = ""
+        if "region" in data.columns and not data["region"].dropna().empty:
+            top_reg = str(data["region"].dropna().value_counts().index[0])
+            region_part = f" and {top_reg} leads by region"
+        bullets.append(f"Activity concentration: {top_seg} is your largest segment{region_part}.")
+
+    if anomalies is not None and not anomalies.empty and "is_suspicious" in anomalies.columns:
+        flagged = anomalies.loc[anomalies["is_suspicious"]]
+        if len(flagged):
+            top_rule = ""
+            if "suspicious_category" in flagged.columns and not flagged["suspicious_category"].dropna().empty:
+                top_rule = f", mostly due to {flagged['suspicious_category'].dropna().value_counts().index[0]}"
+            bullets.append(
+                f"Risk watch: {len(flagged):,} records ({len(flagged) / len(data):.1%}) were flagged for human "
+                f"review{top_rule}. Inspect them in Risk review before approving new credit."
+            )
+        else:
+            bullets.append("Risk watch: No records triggered risk rules in this snapshot.")
+
+    return bullets
+
+
 def page_home() -> None:
     hero(
         "Know what is trustworthy. Act on what needs attention.",
         "A governed portfolio workspace for analysts, risk reviewers, and data stewards—built around evidence, "
         "not black-box conclusions.",
-    )
-    st.info(
-        "Start without an account or database. Explore your data and interactive charts, then download your "
-        "results. This workspace uses temporary server memory; use Clear workspace when you finish. "
-        "Optional connected storage for keeping work will come later."
     )
     data = get_data()
     assessment = assess_dataset(data) if data is not None else None
@@ -356,10 +508,6 @@ def page_home() -> None:
             value_card("Actionable", "Flags and quality issues open into evidence detail instead of a dead-end score.")
         with landing_c:
             value_card("Governed", "The prototype never makes a final lending decision or hides uncertainty.")
-        st.caption(
-            "Prototype workspace · demo or de-identified data only · hosted data-handling controls still need "
-            "verification before real customer data."
-        )
         return
 
     anomalies = detect_anomalies(data) if assessment.can(DatasetCapability.RISK_RULE_EVALUATION) else None
@@ -371,6 +519,12 @@ def page_home() -> None:
     )
 
     st.header("Decision overview")
+    decision_status, decision_reason, decision_tone = _decision_summary(assessment, metrics, anomalies, len(data))
+    render_decision_banner("Portfolio verdict", decision_status, decision_reason, decision_tone)
+    render_plain_summary(
+        "In plain English: what your data says",
+        _plain_english_summary(data, assessment, metrics, anomalies),
+    )
     m1, m2, m3, m4 = st.columns(4)
     with m1:
         render_governed_metric(metrics.metric(MetricId.RECORDS_PROCESSED))
@@ -394,12 +548,11 @@ def page_home() -> None:
                 markers=True,
                 title="Monthly transaction value",
             )
-            fig.update_traces(line_width=3, marker_size=7)
             fig.update_layout(
                 yaxis_title=f"Transaction value ({transaction_metric.currency})",
                 xaxis_title="Month",
-                margin=dict(l=24, r=24, t=64, b=24),
             )
+            style_chart(fig, area=True)
             st.plotly_chart(fig, width="stretch")
             render_chart_data_table("Monthly transaction value", transaction_trend)
         else:
@@ -443,8 +596,6 @@ def page_upload() -> None:
             uploaded = st.file_uploader(
                 "Upload CSV or Excel", type=["csv", "xlsx"], disabled=not safe_data_confirmation, key="workspace_upload"
             )
-            if not safe_data_confirmation:
-                st.info("Upload is disabled until the prototype data-safety confirmation is selected.")
             if uploaded is not None:
                 intake_skeleton = st.empty()
                 try:
@@ -994,6 +1145,8 @@ def page_prediction() -> None:
                 )
                 st.session_state.model_job_progress = completed
                 _set_job(completed)
+                skeleton_slot.empty()
+                st.rerun()
             except ModelEligibilityError as exc:
                 failed = JobProgress("model-training", "Train candidates", 15, JobState.FAILED, error=str(exc))
                 st.session_state.model_job_progress = failed
@@ -1386,6 +1539,64 @@ def page_report() -> None:
     render_job_progress(report_progress)
 
     st.header("Report preview")
+    decision_status, decision_reason, decision_tone = _decision_summary(
+        assessment, metrics, anomalies if not anomalies.empty else None, len(data)
+    )
+    render_decision_banner("Executive verdict & reason", decision_status, decision_reason, decision_tone)
+    render_plain_summary(
+        "Plain-English takeaway",
+        _plain_english_summary(data, assessment, metrics, anomalies if not anomalies.empty else None),
+    )
+    k1, k2, k3, k4 = st.columns(4)
+    with k1:
+        render_governed_metric(metrics.metric(MetricId.TRANSACTION_VALUE))
+    with k2:
+        render_governed_metric(metrics.metric(MetricId.RECORDS_PROCESSED))
+    with k3:
+        render_governed_metric(metrics.metric(MetricId.SUSPICIOUS_RECORDS))
+    with k4:
+        render_governed_metric(metrics.metric(MetricId.DATA_QUALITY_SCORE))
+
+    chart_left, chart_right = st.columns(2)
+    with chart_left:
+        tx_metric = metrics.metric(MetricId.TRANSACTION_VALUE)
+        if tx_metric.status is MetricStatus.AVAILABLE:
+            tx_trend = monthly_revenue(data)
+            tx_fig = px.line(
+                tx_trend,
+                x="month",
+                y="transaction_amount",
+                markers=True,
+                title="Portfolio transaction trend",
+            )
+            tx_fig.update_layout(yaxis_title=f"Value ({tx_metric.currency})", xaxis_title="Month")
+            style_chart(tx_fig, area=True)
+            st.plotly_chart(tx_fig, width="stretch")
+            render_chart_data_table("Portfolio transaction trend", tx_trend)
+        else:
+            st.info("Transaction trend becomes available after amount, currency, and period are confirmed.")
+    with chart_right:
+        if not anomalies.empty and "is_suspicious" in anomalies.columns:
+            summary_df = anomaly_summary(anomalies)
+            if not summary_df.empty:
+                risk_fig = px.bar(
+                    summary_df,
+                    x="records",
+                    y="suspicious_category",
+                    color="risk_level",
+                    orientation="h",
+                    color_discrete_map={"High": "#B9382F", "Medium": "#976000", "Low": "#087A5B"},
+                    title="Flagged activity by rule & priority",
+                )
+                risk_fig.update_layout(xaxis_title="Records", yaxis_title="Rule")
+                style_chart(risk_fig)
+                st.plotly_chart(risk_fig, width="stretch")
+                render_chart_data_table("Flagged activity by rule & priority", summary_df)
+            else:
+                st.success("No records triggered risk rules in this snapshot.")
+        else:
+            st.info("Risk breakdown is unavailable for this dataset scope.")
+
     context_column, insight_column = st.columns([0.85, 1.15])
     with context_column, st.container(key="report_context"):
         st.markdown("**Bound evidence**")
@@ -1555,6 +1766,13 @@ def page_assistant() -> None:
 
 def page_about() -> None:
     st.title("About PulseIQ")
+    st.button(
+        "Explore business modules",
+        on_click=navigate_to,
+        args=("Business Modules",),
+        key="about_business_modules",
+    )
+    st.caption("Sales, inventory, operations and finance each accept their own de-identified business upload.")
     st.write(
         "PulseIQ Africa is a governed decision-intelligence workspace for SME finance and risk teams. "
         "This interface is a demonstration shell over verified domain foundations; it is not yet production "
@@ -1585,12 +1803,12 @@ def main() -> None:
         theme_mode = "System"
         st.session_state.theme_mode = theme_mode
     apply_page_style(theme_mode)
-    render_theme_switcher()
     st.markdown('<div id="main-content" tabindex="-1"></div>', unsafe_allow_html=True)
     if hasattr(st, "query_params"):
         st.query_params["theme"] = theme_mode
     if str(st.query_params.get("view", "")).lower() == "landing":
         page_landing()
+        render_theme_switcher()
         return
     page = sidebar_nav()
     if hasattr(st, "query_params"):
@@ -1601,6 +1819,7 @@ def main() -> None:
         "Home": page_home,
         "Upload Data": page_upload,
         "Dashboard": page_dashboard,
+        "Business Modules": lambda: render_business_modules(get_data()),
         "Prediction": page_prediction,
         "Anomaly Detection": page_anomaly,
         "Investigations": lambda: render_investigations(get_data()),
@@ -1609,6 +1828,7 @@ def main() -> None:
         "About Project": page_about,
     }
     pages[page]()
+    render_theme_switcher()
 
 
 if __name__ == "__main__":

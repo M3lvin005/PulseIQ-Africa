@@ -1,6 +1,7 @@
 "use strict";
 const cfg=JSON.parse(document.getElementById("config").textContent), $=id=>document.getElementById(id);
 let selected=null,labels={},pending=null,busy=false,caseCursor=null,eventCursor=null,assigneeCursor=null;
+let workQuery="";
 const actionNames={note:"Add a note",assign:"Assign follow-up",start:"Start work",resolve:"Resolve investigation",reopen:"Reopen investigation"};
 const title=value=>String(value||"").replaceAll("_"," ");
 const messages={
@@ -16,7 +17,7 @@ const messages={
 };
 function text(id,value){$(id).textContent=value;}
 function error(message){text("error",message||"");$("error").hidden=!message;}
-function lock(value){busy=value;$("refresh").disabled=value||!!pending;$("create-fields").disabled=value||!!pending;$("action-fields").disabled=value||!!pending;$("retry").disabled=value;$("more-cases").disabled=value||!!pending;$("more-events").disabled=value||!!pending;$("uncertain").hidden=!pending||value;}
+function lock(value){busy=value;$("refresh").disabled=value||!!pending;$("create-fields").disabled=value||!!pending;$("action-fields").disabled=value||!!pending;$("filter-fields").disabled=value||!!pending;$("retry").disabled=value;$("more-cases").disabled=value||!!pending;$("more-events").disabled=value||!!pending;$("uncertain").hidden=!pending||value;}
 function pair(parent,label,value){const dt=document.createElement("dt"),dd=document.createElement("dd");dt.textContent=label;dd.textContent=value;parent.append(dt,dd);}
 function name(actor){return labels[actor]||"Former or unavailable member";}
 async function api(path,options={}){
@@ -31,12 +32,13 @@ async function api(path,options={}){
   finally{clearTimeout(timer);}
 }
 async function listCases(reset){
-  const page=await api("?limit=25"+(!reset&&caseCursor?"&cursor="+encodeURIComponent(caseCursor):""));
+  const page=await api("?limit=25"+workQuery+(!reset&&caseCursor?"&cursor="+encodeURIComponent(caseCursor):""));
   if(reset)$("cases").replaceChildren();caseCursor=page.next_cursor;
   for(const item of page.items){const li=document.createElement("li"),heading=document.createElement("h3"),link=document.createElement("a"),summary=document.createElement("p");
     link.href=cfg.base+"/"+encodeURIComponent(item.case_id)+"/review";link.textContent=item.finding||"Validation finding";heading.append(link);
     summary.textContent=title(item.status)+" · "+item.owner_label+" · "+new Date(item.created_at).toLocaleString()+(item.due_date?" · Due "+item.due_date:"");li.append(heading,summary);$("cases").append(li);}
   $("empty").hidden=$("cases").children.length>0;$("more-cases").hidden=!caseCursor;
+  if(!$("empty").hidden)$("empty").textContent=workQuery?"No saved investigations match these filters. Clear filters to see all work.":"No investigations have been saved in this workspace. Start one from a finding in quality review.";
 }
 async function loadAssignees(reset){
   const page=await api("/assignees?limit=25"+(!reset&&assigneeCursor?"&cursor="+encodeURIComponent(assigneeCursor):""));
@@ -77,6 +79,8 @@ async function sendPending(){if(busy||!pending)return;lock(true);error("");text(
   pending=null;$("action-reason").value="";$("create-reason").value="";text("status","Saved.");try{location.assign(cfg.base+"/"+encodeURIComponent(result.case_id)+"/review");}catch{text("status","Saved. Use the Investigations link to open the recorded case.");}
  }catch(failure){error(failure.message);if(failure.uncertain)pending.uncertain=true;if(!pending.uncertain)pending=null;text("status",pending?"Result unconfirmed. Keep this page open and retry the same request.":"No new action was confirmed. Review the message before trying again.");}finally{lock(false);}}
 $("all-cases").href=cfg.base+"/review";$("refresh").addEventListener("click",refresh);$("retry").addEventListener("click",sendPending);$("action").addEventListener("change",actionFields);
+$("work-filters").addEventListener("submit",event=>{event.preventDefault();if(busy||pending)return;const query=new URLSearchParams();for(const [key,id] of [["q","work-query"],["owner","work-owner"],["status","work-status"],["due","work-due"]]){const value=$(id).value.trim();if(value&&value!=="all")query.set(key,value);}workQuery=query.size?"&"+query.toString():"";caseCursor=null;refresh();});
+$("clear-filters").addEventListener("click",()=>{if(busy||pending)return;$("work-filters").reset();workQuery="";caseCursor=null;refresh();});
 $("create-form").addEventListener("submit",event=>{event.preventDefault();if(busy||pending)return;const payload={validation_run_id:cfg.source.run,issue_ordinal:cfg.source.issue,reason:$("create-reason").value};if($("create-due").value)payload.due_date=$("create-due").value;pending={key:crypto.randomUUID(),path:"",body:JSON.stringify(payload),actorId:cfg.actorId,uncertain:false};sendPending();});
 $("action-form").addEventListener("submit",event=>{event.preventDefault();if(busy||pending||!selected)return;const payload={expected_revision:selected.current.revision,action:$("action").value,reason:$("action-reason").value};if(payload.action==="assign"){payload.owner_actor_id=$("assignee").value;payload.due_date=$("due").value||null;}if(payload.action==="resolve")payload.disposition=$("disposition").value;pending={key:crypto.randomUUID(),path:"/"+cfg.caseId+"/events",body:JSON.stringify(payload),actorId:cfg.actorId,uncertain:false};sendPending();});
 for(const [id,operation] of [["more-cases",()=>listCases(false)],["more-events",()=>loadEvents(false)],["more-assignees",()=>loadAssignees(false)]])$(id).addEventListener("click",async()=>{if(busy||pending)return;lock(true);try{await operation();}catch(failure){error(failure.message);}finally{lock(false);}});

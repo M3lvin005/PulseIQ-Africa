@@ -9,6 +9,13 @@
 <div class="toolbar"><button id="refresh" type="button">Refresh</button><p id="status" role="status" aria-live="polite"></p></div>
 <p id="error" role="alert" hidden></p>
 <section id="case-list" aria-labelledby="list-heading"><h2 id="list-heading">Recent investigations</h2>
+<form id="work-filters" class="work-filters" aria-label="Find team work"><fieldset id="filter-fields"><legend>Team work</legend>
+<label for="work-query">Search findings, case ID or responsible person</label><input id="work-query" type="search" maxlength="120" placeholder="Search saved investigations">
+<div class="filter-row"><label for="work-owner">Assignment<select id="work-owner"><option value="all">Everyone’s work</option><option value="mine">Assigned to me</option></select></label>
+<label for="work-status">Status<select id="work-status"><option value="all">All statuses</option><option value="active">Open and in progress</option><option value="open">Open</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option></select></label>
+<label for="work-due">Due work<select id="work-due"><option value="all">Any due date</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="week">Next seven days</option><option value="undated">No due date</option></select></label></div>
+<button type="submit">Apply filters</button><button id="clear-filters" type="button">Clear filters</button>
+<p>Due views use the current UTC day and exclude resolved work. Search matches findings, case IDs and current member labels.</p></fieldset></form>
 <p id="empty" hidden>No investigations have been saved in this workspace. Start one from a finding in quality review.</p>
 <ol id="cases" class="case-cards"></ol><button id="more-cases" type="button" hidden>Load more investigations</button></section>
 <section id="create" aria-labelledby="create-heading" hidden><h2 id="create-heading">Start an investigation</h2>

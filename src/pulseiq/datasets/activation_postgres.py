@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
 
-from psycopg import Connection
+from psycopg import Connection, sql
 from psycopg.rows import TupleRow
 
 from pulseiq.audit import AuditEvent
@@ -116,8 +116,10 @@ class _ActivationTransaction:
             (f"{self._scope.organization_id}:{self._scope.workspace_id}:{request_id}",),
         )
         row = self._connection.execute(
-            "SELECT " + _DECISION_COLUMNS + " FROM pulseiq.dataset_activations "
-            "WHERE organization_id=%s AND workspace_id=%s AND request_id=%s",
+            sql.SQL(
+                "SELECT {} FROM pulseiq.dataset_activations "
+                "WHERE organization_id=%s AND workspace_id=%s AND request_id=%s"
+            ).format(sql.SQL(_DECISION_COLUMNS)),
             (self._scope.organization_id, self._scope.workspace_id, request_id),
             prepare=True,
         ).fetchone()
@@ -133,9 +135,11 @@ class _ActivationTransaction:
             )
             self._locked = True
         row = self._connection.execute(
-            "SELECT " + _DECISION_COLUMNS + " FROM pulseiq.dataset_activations WHERE activation_id=("
-            "SELECT activation_id FROM pulseiq.dataset_active_pointers "
-            "WHERE organization_id=%s AND workspace_id=%s AND dataset_id=%s)",
+            sql.SQL(
+                "SELECT {} FROM pulseiq.dataset_activations WHERE activation_id=("
+                "SELECT activation_id FROM pulseiq.dataset_active_pointers "
+                "WHERE organization_id=%s AND workspace_id=%s AND dataset_id=%s)"
+            ).format(sql.SQL(_DECISION_COLUMNS)),
             (scope.organization_id, scope.workspace_id, scope.dataset_id),
             prepare=True,
         ).fetchone()

@@ -10,7 +10,7 @@ import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from enum import StrEnum
 from typing import Protocol
 from uuid import UUID, uuid4
@@ -154,6 +154,33 @@ class CaseAssignee:
     role: str
 
 
+@dataclass(frozen=True, slots=True)
+class CaseFilters:
+    """Workspace-local directory filters; due dates use the server's UTC day."""
+
+    query: str = ""
+    owner: str = "all"
+    status: str = "all"
+    due: str = "all"
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.query, str)
+            or len(self.query) > 120
+            or any(ord(c) < 32 for c in self.query)
+            or self.owner not in {"all", "mine"}
+            or self.status not in {"all", "active", "open", "in_progress", "resolved"}
+            or self.due not in {"all", "overdue", "today", "week", "undated"}
+        ):
+            raise CaseError("invalid_case_filter")
+
+
+class CaseSearchRepository(Protocol):
+    def search_cases(
+        self, scope: CaseScope, *, filters: CaseFilters, actor_id: str, today: date, after: str | None, limit: int
+    ) -> tuple[CaseListEntry, ...]: ...
+
+
 class CaseDirectoryRepository(Protocol):
     def list_cases(self, scope: CaseScope, *, after: str | None, limit: int) -> tuple[CaseListEntry, ...]: ...
     def assignees(self, scope: CaseScope, *, after: str | None, limit: int) -> tuple[CaseAssignee, ...]: ...
@@ -178,6 +205,7 @@ class SavedCaseService:
         *,
         clock: Callable[[], datetime],
         directory: CaseDirectoryRepository | None = None,
+        search_directory: CaseSearchRepository | None = None,
     ) -> None:
         self._repository = repository
         self._authorization = authorization
@@ -185,6 +213,7 @@ class SavedCaseService:
         self._evidence = evidence
         self._clock = clock
         self._directory = directory
+        self._search_directory = search_directory
 
     def can(self, actor: AuthenticatedActor, scope: CaseScope, permission: Permission) -> bool:
         return self._authorization.authorize(
@@ -245,6 +274,32 @@ class SavedCaseService:
         if self._directory is None:
             raise CaseError("case_service_unavailable")
         page = self._directory.list_cases(scope, after=after, limit=limit)
+        if len(page) > limit or any(item.scope != scope for item in page):
+            raise CaseError("invalid_case_page")
+        return page
+
+    def search_cases(
+        self,
+        actor: AuthenticatedActor,
+        scope: CaseScope,
+        *,
+        filters: CaseFilters,
+        after: str | None = None,
+        limit: int = 25,
+    ) -> tuple[CaseListEntry, ...]:
+        self._authorize(actor, scope, Permission.CASE_VIEW)
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise CaseError("invalid_case_page")
+        if self._search_directory is None:
+            raise CaseError("case_service_unavailable")
+        page = self._search_directory.search_cases(
+            scope,
+            filters=filters,
+            actor_id=actor.actor_id,
+            today=self._now().astimezone(UTC).date(),
+            after=after,
+            limit=limit,
+        )
         if len(page) > limit or any(item.scope != scope for item in page):
             raise CaseError("invalid_case_page")
         return page

@@ -60,11 +60,16 @@ jobs:
 
       - name: Lint and check formatting
         run: |
-          uv run --locked ruff check app.py src scripts tests
-          uv run --locked ruff format --check app.py src scripts tests
+          uv run --locked ruff check app.py src scripts tests deploy/pilot/storage-contract-probe.py
+          uv run --locked ruff format --check app.py src scripts tests deploy/pilot/storage-contract-probe.py
 
       - name: Type check
         run: uv run --locked mypy
+
+      - name: Validate isolated pilot configuration without starting services
+        run: |
+          uv run --locked python -m pulseiq.pilot_setup
+          docker compose -f deploy/pilot/compose.yaml config --quiet
 
       - name: Check saved-case client recovery
         run: |
@@ -76,6 +81,11 @@ jobs:
           node scripts/check_activation_client.mjs
           node --check src/pulseiq/assets/outcomes/review.js
           node scripts/check_outcome_client.mjs
+          node --check src/pulseiq/assets/analysis/review.js
+          node scripts/check_analysis_client.mjs
+          node --check src/pulseiq/assets/intake/review.js
+          node scripts/check_intake_client.mjs
+          node scripts/check_connections_client.mjs
 
       - name: Run test suite and coverage gate
         run: uv run --locked pytest -q

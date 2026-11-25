@@ -11,20 +11,22 @@ class Element{
   addEventListener(name,handler){this.handlers.set(name,handler);}
   append(...children){this.children.push(...children);}
   replaceChildren(...children){this.children=[...children];}
+  reset(){}
   get options(){return this.children;}
 }
 async function harness(){
   const elements=new Map(),get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
   const config={base:"https://example.invalid/cases",caseId:null,source:{run:"run",issue:1,message:"<script>untrusted finding</script>"},csrf:"old-csrf",actorId:actor};
   get("config").textContent=JSON.stringify(config);
-  const state={expired:false,actor,drop:true,malformed:false,reject:false,writes:[],committed:new Map(),navigation:[],csrf:0};
+  const state={expired:false,actor,drop:true,malformed:false,reject:false,writes:[],reads:[],committed:new Map(),navigation:[],csrf:0};
   const response=(status,data)=>({ok:status>=200&&status<300,status,json:async()=>data});
   const context=vm.createContext({
     document:{getElementById:get,createElement:()=>new Element()},
     window:{addEventListener(){}},location:{assign:url=>state.navigation.push(url)},crypto:{randomUUID},
-    setTimeout,clearTimeout,AbortController,console,
+    setTimeout,clearTimeout,AbortController,URLSearchParams,console,
     fetch:async(url,options)=>{
       if(url.endsWith("/session"))return state.expired?response(401,{error:{code:"authentication_required"}}):response(200,{actor_id:state.actor,csrf_token:"fresh-csrf-"+(++state.csrf)});
+      if(!options.method){state.reads.push(url);return response(200,{items:[],next_cursor:null});}
       assert.equal(options.method,"POST");
       state.writes.push({key:options.headers["Idempotency-Key"],body:options.body,csrf:options.headers["X-CSRF-Token"]});
       if(state.reject)return response(422,{error:{code:"invalid_case_reason"}});
@@ -77,3 +79,14 @@ async function harness(){
   assert.equal(test.state.committed.size,0);
 }
 console.log("Saved-case client recovery checks passed: response loss, expiry, account change, malformed success and known rejection.");
+{
+  const test=await harness();vm.runInContext("cfg.source=null",test.context);
+  for(const [id,value] of Object.entries({"work-query":"risk & review","work-owner":"mine","work-status":"active","work-due":"overdue"}))test.get(id).value=value;
+  test.get("work-filters").handlers.get("submit")({preventDefault(){}});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(test.state.reads.at(-1),"https://example.invalid/cases?limit=25&q=risk+%26+review&owner=mine&status=active&due=overdue");
+  assert.match(test.get("empty").textContent,/match these filters/);
+  test.get("clear-filters").handlers.get("click")();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(test.state.reads.at(-1),"https://example.invalid/cases?limit=25");
+}
+console.log("Saved-team work filters preserve literal search text and clear pagination.");

@@ -11,6 +11,11 @@ select { display:block; width:100%; margin-top:.35rem; min-height:44px; border:1
 .chart svg { width:100%; height:auto; display:block; }
 .chart .series { fill:none; stroke:#315ccc; stroke-width:2.5; }
 .chart .bar { fill:#315ccc; }
+.chart .bar,.chart .point,.chart .selected { cursor:pointer; }
+.chart .selected-bar { stroke:var(--text); stroke-width:2; }
+.chart .bridge-start { stroke:var(--text); stroke-width:1; }
+.inspected-month { background:var(--fill); }
+.inspected-month th { text-decoration:underline; text-underline-offset:.25em; }
 .chart .point { fill:var(--surface); stroke:#315ccc; stroke-width:2; }
 .chart .selected { fill:#315ccc; stroke:var(--text); stroke-width:2; }
 .chart .axis { stroke:var(--line); stroke-width:1; }

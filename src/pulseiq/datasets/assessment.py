@@ -310,21 +310,102 @@ def assess_dataset(dataframe: pd.DataFrame) -> DatasetAssessment:
             )
         )
 
+    business_requirements: tuple[tuple[DatasetCapability, tuple[str, ...], tuple[str, ...], tuple[str, ...]], ...] = (
+        (
+            DatasetCapability.SALES_ANALYTICS,
+            ("revenue", "cost", "units"),
+            ("date", "category", "revenue"),
+            ("revenue",),
+        ),
+        (
+            DatasetCapability.INVENTORY_ANALYTICS,
+            ("on_hand", "reorder_point", "item", "unit_cost"),
+            ("date", "category", "item", "on_hand", "reorder_point"),
+            ("on_hand", "reorder_point"),
+        ),
+        (
+            DatasetCapability.OPERATIONS_ANALYTICS,
+            ("planned", "completed", "hours"),
+            ("date", "category", "planned", "completed"),
+            ("planned", "completed"),
+        ),
+        (
+            DatasetCapability.FINANCE_ANALYTICS,
+            ("inflow", "outflow"),
+            ("date", "category", "inflow", "outflow"),
+            ("inflow", "outflow"),
+        ),
+    )
+    unmapped_business: set[DatasetCapability] = set()
+    for capability, trigger_cols, required_cols, numeric_cols in business_requirements:
+        if not any(col in dataframe.columns for col in trigger_cols):
+            unmapped_business.add(capability)
+            continue
+        missing_cols = tuple(col for col in required_cols if col not in dataframe.columns)
+        if missing_cols:
+            issues.append(
+                ValidationIssue(
+                    code=f"missing_{capability.value}_inputs",
+                    severity=IssueSeverity.BLOCK,
+                    dimension=QualityDimension.FITNESS,
+                    count=len(missing_cols),
+                    message=f"{capability.value.replace('_', ' ').title()} requires: {', '.join(missing_cols)}.",
+                    recovery="Map every required field for this business module.",
+                    affected_capabilities=(capability,),
+                )
+            )
+            continue
+        parsed_dates = pd.to_datetime(dataframe["date"], errors="coerce", format="%Y-%m-%d")
+        if parsed_dates.isna().any():
+            issues.append(
+                ValidationIssue(
+                    code=f"invalid_{capability.value}_dates",
+                    severity=IssueSeverity.BLOCK,
+                    dimension=QualityDimension.TIMELINESS,
+                    count=int(parsed_dates.isna().sum()),
+                    column="date",
+                    message="Business module dates must use valid ISO YYYY-MM-DD values.",
+                    recovery="Provide valid YYYY-MM-DD dates in every row.",
+                    affected_capabilities=(capability,),
+                )
+            )
+        for num_col in numeric_cols:
+            parsed_num = pd.to_numeric(dataframe[num_col], errors="coerce")
+            invalid_count = int((parsed_num.isna() | (parsed_num < 0)).sum())
+            if invalid_count:
+                issues.append(
+                    ValidationIssue(
+                        code=f"invalid_{capability.value}_{num_col}",
+                        severity=IssueSeverity.BLOCK,
+                        dimension=QualityDimension.VALIDITY,
+                        count=invalid_count,
+                        column=num_col,
+                        message=f"Field {num_col} must contain nonnegative numbers in every row.",
+                        recovery=f"Clean missing or negative values in {num_col}.",
+                        affected_capabilities=(capability,),
+                    )
+                )
+
     capabilities = tuple(
         CapabilityAssessment(
             capability=capability,
             status=(
                 AssessmentStatus.BLOCKED
-                if any(
+                if capability in unmapped_business
+                or any(
                     issue.severity is IssueSeverity.BLOCK and capability in issue.affected_capabilities
                     for issue in issues
                 )
                 else AssessmentStatus.READY
             ),
-            blocking_issue_codes=tuple(
-                issue.code
-                for issue in issues
-                if issue.severity is IssueSeverity.BLOCK and capability in issue.affected_capabilities
+            blocking_issue_codes=(
+                (f"missing_{capability.value}_inputs",)
+                if capability in unmapped_business
+                else tuple(
+                    issue.code
+                    for issue in issues
+                    if issue.severity is IssueSeverity.BLOCK and capability in issue.affected_capabilities
+                )
             ),
         )
         for capability in DatasetCapability

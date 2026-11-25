@@ -1,0 +1,5 @@
+{
+  "environment": "local-pilot",
+  "scope": "REPLACE_WITH_EXACT_DEPLOYMENT_AND_WORKSPACE",
+  "checks": {}
+}

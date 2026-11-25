@@ -1,0 +1,118 @@
+{
+  "realm": "pulseiq-pilot",
+  "displayName": "PulseIQ isolated local pilot",
+  "enabled": true,
+  "sslRequired": "all",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "duplicateEmailsAllowed": false,
+  "loginWithEmailAllowed": false,
+  "bruteForceProtected": true,
+  "passwordPolicy": "length(14)",
+  "defaultSignatureAlgorithm": "RS256",
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 600,
+  "ssoSessionMaxLifespan": 1800,
+  "accessCodeLifespan": 60,
+  "accessCodeLifespanLogin": 600,
+  "accessCodeLifespanUserAction": 600,
+  "otpPolicyType": "totp",
+  "otpPolicyAlgorithm": "HmacSHA1",
+  "otpPolicyDigits": 6,
+  "otpPolicyPeriod": 30,
+  "otpPolicyLookAheadWindow": 1,
+  "browserFlow": "pulseiq-password-and-otp",
+  "authenticationFlows": [
+    {
+      "alias": "pulseiq-password-and-otp",
+      "description": "Required password and real OTP; no cookie or conditional MFA bypass",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-username-password-form",
+          "authenticatorConfig": "pulseiq-password-reference",
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "authenticatorConfig": "pulseiq-otp-reference",
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "authenticatorFlow": false,
+          "userSetupAllowed": true
+        }
+      ]
+    }
+  ],
+  "authenticatorConfig": [
+    {
+      "alias": "pulseiq-password-reference",
+      "config": {"default.reference.value": "pwd", "default.reference.maxAge": "600"}
+    },
+    {
+      "alias": "pulseiq-otp-reference",
+      "config": {"default.reference.value": "otp", "default.reference.maxAge": "600"}
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "pulseiq-pilot",
+      "name": "PulseIQ saved workspace pilot",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "bearerOnly": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "__OIDC_CLIENT_SECRET__",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": ["https://pulseiq.localhost/auth/callback"],
+      "webOrigins": ["https://pulseiq.localhost"],
+      "defaultClientScopes": ["profile", "email"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "id.token.signed.response.alg": "RS256"
+      },
+      "protocolMappers": [
+        {
+          "name": "Completed authentication methods",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-amr-mapper",
+          "consentRequired": false,
+          "config": {"id.token.claim": "true", "access.token.claim": "false"}
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "00000000-0000-0000-0000-0000000003e9",
+      "username": "pilot-steward",
+      "firstName": "Pilot",
+      "lastName": "Steward",
+      "email": "pilot-steward@pulseiq.invalid",
+      "enabled": true,
+      "requiredActions": ["UPDATE_PASSWORD", "CONFIGURE_TOTP"],
+      "credentials": [{"type": "password", "value": "__STEWARD_PASSWORD__", "temporary": true}]
+    },
+    {
+      "id": "00000000-0000-0000-0000-0000000003ea",
+      "username": "pilot-analyst",
+      "firstName": "Pilot",
+      "lastName": "Analyst",
+      "email": "pilot-analyst@pulseiq.invalid",
+      "enabled": true,
+      "requiredActions": ["UPDATE_PASSWORD", "CONFIGURE_TOTP"],
+      "credentials": [{"type": "password", "value": "__ANALYST_PASSWORD__", "temporary": true}]
+    }
+  ]
+}

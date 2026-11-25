@@ -31,7 +31,9 @@ from test_quality_api import Repository as QualityRepository
 
 
 class Harness(AuthHarness):
-    def __init__(self, *, activation_enabled: bool = False, analysis_enabled: bool = False) -> None:
+    def __init__(
+        self, *, activation_enabled: bool = False, analysis_enabled: bool = False, saved_enabled: bool = False
+    ) -> None:
         super().__init__()
         self.active = True
         self.directory_reads = self.run_reads = 0
@@ -68,6 +70,10 @@ class Harness(AuthHarness):
             clock=lambda: self.now,
             activation_enabled=activation_enabled,
             analysis_enabled=analysis_enabled,
+            logout_enabled=saved_enabled,
+            intake_enabled=saved_enabled,
+            reports_enabled=saved_enabled,
+            connections_enabled=saved_enabled,
         )
 
         def quality_services(actor: Any, scope: Any) -> QualityRequestServices:
@@ -258,3 +264,22 @@ def test_active_analysis_navigation_requires_composition_and_current_analysis_pe
     assert "Open active analysis" not in h.request(path, headers=[("cookie", cookie)])[2]
     h = Harness()
     assert "Open active analysis" not in h.request(path, headers=[("cookie", h.sign_in())])[2]
+
+
+@pytest.mark.parametrize(
+    ("role", "can_upload", "can_report"),
+    [(Role.ANALYST, False, True), (Role.DATA_STEWARD, True, False), (Role.AUDITOR, False, True)],
+)
+def test_saved_navigation_uses_current_role_without_granting_dataset_access(
+    role: Role, can_upload: bool, can_report: bool
+) -> None:
+    h = Harness(saved_enabled=True)
+    cookie = h.sign_in()
+    h.entries[0] = replace(h.entries[0], membership=replace(h.entries[0].membership, role=role))
+    status, _, body = h.request("/workspace", headers=[("cookie", cookie)])
+    assert status == 200 and "Sign out of this session" in body
+    assert ("Save or resume an upload" in body) is can_upload
+    assert ("Saved report history" in body) is can_report
+    assert ("Connections and refresh alerts" in body) is (role is not Role.AUDITOR)
+    if role is Role.AUDITOR:
+        assert "Open validation evidence" not in body

@@ -39,12 +39,13 @@ class ImportJobRunner:
         try:
             self._handler.execute(claim)
         except JobExecutionError as error:
+            settled_at = self._clock()
             permanent = not error.retryable or claim.attempts >= self._maximum_attempts
-            retry_at = None if permanent else now + self._backoff(claim.attempts)
+            retry_at = None if permanent else settled_at + self._backoff(claim.attempts)
             self._repository.record_failure(
                 job_id=claim.job_id,
                 execution_token=claim.execution_token,
-                failed_at=now,
+                failed_at=settled_at,
                 error_code=error.code,
                 retry_at=retry_at,
                 permanent=permanent,
@@ -54,7 +55,7 @@ class ImportJobRunner:
         self._repository.mark_succeeded(
             job_id=claim.job_id,
             execution_token=claim.execution_token,
-            completed_at=now,
+            completed_at=self._clock(),
         )
         return JobRunReport(job_id=job_id, outcome="succeeded")
 
