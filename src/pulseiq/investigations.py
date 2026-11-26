@@ -135,7 +135,6 @@ def create_investigation(
         due_date,
         None,
     )
-    # Filenames may contain personal details, so minimize this label too.
     safe_label, _ = minimize_tabular_data(pd.DataFrame({"source": [source_label[:255]]}))
     unique_key = False
     if "transaction_id" in data and "transaction_id" in snapshot:

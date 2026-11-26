@@ -119,6 +119,29 @@ def answer_question(
             )
         return f"The dataset contains {int(_required_value(customers)):,} unique customers."
 
+    if any(term in normalized for term in ["region", "location", "city", "state", "where", "geography"]):
+        if "region" in df.columns and not df["region"].dropna().empty:
+            counts = df["region"].fillna("Unknown").value_counts()
+            top_region = str(counts.index[0])
+            top_count = int(counts.iloc[0])
+            return f"{top_region} leads regional activity with {top_count:,} of {len(df):,} records."
+        return "No region column is available in the current dataset."
+
+    if any(term in normalized for term in ["default", "repayment", "profitable", "healthy", "summary", "overview"]):
+        repay = metrics.metric(MetricId.NON_DEFAULT_OUTCOME_SHARE)
+        total = metrics.metric(MetricId.TRANSACTION_VALUE)
+        risk_metric = metrics.metric(MetricId.SUSPICIOUS_RECORDS)
+        parts: list[str] = []
+        if repay.status is MetricStatus.AVAILABLE and repay.value is not None:
+            parts.append(f"{float(repay.value):.1f}% of records are non-defaulted")
+        if total.status is MetricStatus.AVAILABLE:
+            parts.append(f"total volume is {_format_financial_metric(total)}")
+        if risk_metric.status is MetricStatus.AVAILABLE and risk_metric.value is not None:
+            parts.append(f"{int(risk_metric.value):,} records are flagged for review")
+        if parts:
+            return "Portfolio summary: " + ", ".join(parts) + "."
+        return "Load and confirm a dataset's currency and outcome fields to summarize repayment performance."
+
     return (
         "Review the governed metric definitions, resolve dataset issues, inspect versioned rule evidence, "
         "and use the accessible report for a traceable summary."

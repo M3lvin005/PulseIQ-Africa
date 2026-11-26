@@ -48,7 +48,7 @@ def recurring_review_html(*, status: dict[str, Any], api_base: str, nonce: str, 
         )
         version = cell(run["dataset_version_id"]) if run["dataset_version_id"] else "No new version"
         alert = run["error_code"] or (
-            "Import needs review" if run.get("import_status") in {"failed", "quarantined", "cancelled"} else "—"
+            "Import needs review" if run.get("import_status") in {"failed", "quarantined", "cancelled"} else "None"
         )
         histories.append(
             f"<tr><td>{cell(run['occurred_at'])}</td><td>{cell(run['status'])}"

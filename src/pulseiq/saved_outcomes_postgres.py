@@ -131,8 +131,6 @@ class PostgresSavedOutcomeRepository(PostgresRequestRepository):
                 (actor.actor_id, scope.organization_id, scope.workspace_id),
                 prepare=True,
             ).fetchone()
-            # Both case.act and portfolio.analyze: data stewards cannot inspect
-            # outcome records merely because they can curate validation issues.
             if (
                 session is None
                 or member is None
@@ -157,8 +155,6 @@ class PostgresSavedOutcomeRepository(PostgresRequestRepository):
                     raise OutcomeError("outcome_request_conflict")
                 return previous
             connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,117))", (value.case_id,))
-            # Hold source statuses until commit so a concurrent quarantine cannot
-            # invalidate a source between the trusted read and the append.
             source_ids = sorted({value.baseline_run_id, value.follow_up_run_id})
             sources = connection.execute(
                 """SELECT run.validation_run_id::text,version.status FROM pulseiq.validation_runs run

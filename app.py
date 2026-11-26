@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import sys
 import time
 from hashlib import sha256
@@ -46,7 +45,6 @@ from pulseiq.portfolio_metrics import (
     calculate_portfolio_metrics,
 )
 from pulseiq.privacy import DEMO_PRIVACY_POLICY
-from pulseiq.production_config import saved_workspace_entry_url
 from pulseiq.report import build_report_html, build_report_pdf
 from pulseiq.ui import (
     THEME_MODES,
@@ -72,6 +70,7 @@ from pulseiq.ui import (
     value_card,
 )
 from pulseiq.ui_models import JobProgress, JobState
+from pulseiq.workspace_bundle import WorkspaceBundleError, export_workspace_bundle, import_workspace_bundle
 
 st.set_page_config(
     page_title="PulseIQ Africa",
@@ -147,15 +146,34 @@ def clear_workspace() -> None:
     st.session_state.workspace_page = "Home"
 
 
+def _collect_portable_state() -> tuple[dict[str, pd.DataFrame], dict[str, object]]:
+    business_datasets: dict[str, pd.DataFrame] = {}
+    ui_state: dict[str, object] = {}
+    prefixes = (
+        "business_module",
+        "business_source_mode",
+        "business_currency_",
+        "business_unit_",
+        "business_map_",
+        "business_confirm_",
+        "business_months_",
+        "business_categories_",
+        "business_baseline_",
+        "business_current_",
+        "business_drill_",
+    )
+    for key, value in st.session_state.items():
+        if key.startswith(("business_sample_", "business_last_valid_")) and isinstance(value, pd.DataFrame):
+            business_datasets[key] = value
+        elif key.startswith(prefixes) and isinstance(value, (bool, int, float, str, list, tuple)):
+            ui_state[key] = list(value) if isinstance(value, tuple) else value
+    return business_datasets, ui_state
+
+
 def render_temporary_workspace() -> None:
-    st.sidebar.caption("Temporary session · no account required")
+    st.sidebar.caption("Portable session · no account required")
     with st.sidebar.expander("Temporary workspace", expanded=False):
-        st.caption("No account needed. Your analysis is not saved to a database.")
-        st.write(
-            "Files and results are processed in this app server's session memory. "
-            "Download what you need before leaving. A disconnected session may remain in memory "
-            "briefly; refreshing or closing the tab is not a secure deletion guarantee."
-        )
+        st.caption("No account needed. Data stays in session memory until you clear or export it.")
         data = get_data()
         if data is not None:
             st.download_button(
@@ -165,18 +183,61 @@ def render_temporary_workspace() -> None:
                 mime="text/csv",
                 width="stretch",
             )
-            st.caption("Dataset exports apply privacy filtering and spreadsheet safety escaping.")
+        if st.checkbox("Save or reopen workspace file", key="show_portable_workspace"):
+            investigations = st.session_state.get("investigations", ())
+            business_datasets, ui_state = _collect_portable_state()
+            if data is not None or investigations or business_datasets:
+                bundle_bytes = export_workspace_bundle(
+                    data=data,
+                    data_source=str(st.session_state.get("data_source", "Active dataset")),
+                    data_currency=st.session_state.get("data_currency"),
+                    workspace_page=str(st.session_state.get("workspace_page", "Home")),
+                    investigations=investigations,
+                    business_datasets=business_datasets,
+                    ui_state=ui_state,
+                )
+                st.download_button(
+                    "Save workspace file (.json)",
+                    bundle_bytes,
+                    file_name="pulseiq-workspace.json",
+                    mime="application/json",
+                    width="stretch",
+                    key="download_workspace_bundle",
+                )
+            reopen_file = st.file_uploader(
+                "Workspace file (.json)",
+                type=["json"],
+                key="reopen_workspace_bundle",
+            )
+            if reopen_file is not None:
+                raw = reopen_file.getvalue()
+                bundle_hash = sha256(raw).hexdigest()
+                if st.session_state.get("_restored_bundle_hash") != bundle_hash:
+                    try:
+                        restored = import_workspace_bundle(raw)
+                        clear_workspace()
+                        st.session_state.data = restored.data
+                        st.session_state.data_source = restored.data_source
+                        st.session_state.data_currency = restored.data_currency
+                        st.session_state.dataset_currency_choice = restored.data_currency or "Not confirmed"
+                        st.session_state.investigations = restored.investigations
+                        st.session_state.model_bundle = None
+                        for b_key, b_frame in restored.business_datasets.items():
+                            st.session_state[b_key] = b_frame
+                        for u_key, u_val in restored.ui_state.items():
+                            st.session_state[u_key] = u_val
+                        if restored.workspace_page in NAV_OPTIONS:
+                            st.session_state.workspace_page = restored.workspace_page
+                        st.session_state._restored_bundle_hash = bundle_hash
+                        st.sidebar.success("Workspace restored.")
+                        st.rerun()
+                    except WorkspaceBundleError as exc:
+                        st.sidebar.error(str(exc))
         st.button("Clear workspace", on_click=clear_workspace, width="stretch")
         st.caption(
             "Clear removes this session's working data and resets its controls. "
-            "It does not erase copies already downloaded."
+            "It does not erase files you already downloaded."
         )
-        saved_entry = saved_workspace_entry_url(os.environ)
-        if saved_entry:
-            st.link_button("Open optional saved workspaces", saved_entry, width="stretch")
-            st.caption("Opens the separate saved app. Your temporary data is not transferred.")
-        else:
-            st.caption("Optional saved workspaces require a configured saved-app connection.")
 
 
 def get_data() -> pd.DataFrame | None:
@@ -410,8 +471,8 @@ def _plain_english_summary(
     warning_count = sum(issue.severity is IssueSeverity.WARN for issue in assessment.issues)
     if blocking_count:
         bullets.append(
-            f"Data health: Needs attention — {blocking_count} blocking issue(s) found across {len(data):,} rows "
-            f"(quality score {assessment.composite_score:.1f}%). Fix those before relying on totals."
+            f"Data health: Needs attention ({blocking_count} blocking issue(s) found across {len(data):,} rows, "
+            f"quality score {assessment.composite_score:.1f}%). Fix those before relying on totals."
         )
     elif warning_count:
         bullets.append(
@@ -468,16 +529,17 @@ def _plain_english_summary(
 def page_home() -> None:
     hero(
         "Know what is trustworthy. Act on what needs attention.",
-        "A governed portfolio workspace for analysts, risk reviewers, and data stewards—built around evidence, "
+        "A governed portfolio workspace for analysts, risk reviewers, and data stewards, built around evidence, "
         "not black-box conclusions.",
     )
     data = get_data()
     assessment = assess_dataset(data) if data is not None else None
-    render_trust_ribbon(
-        assessment,
-        source=st.session_state.get("data_source", "No dataset loaded"),
-        mapping_review_required=bool(st.session_state.get("header_mappings")),
-    )
+    with st.expander("Evidence & governance details", expanded=False):
+        render_trust_ribbon(
+            assessment,
+            source=st.session_state.get("data_source", "No dataset loaded"),
+            mapping_review_required=bool(st.session_state.get("header_mappings")),
+        )
 
     if data is None or assessment is None:
         c1, c2 = st.columns([1.15, 0.85])
@@ -570,12 +632,16 @@ def page_home() -> None:
         else:
             st.success("Dataset checks have no unresolved quality issue.")
         if anomalies is not None:
-            st.info(f"{flagged_count:,} record(s) are flagged by {RULESET_VERSION} for review—not declared fraud.")
+            st.info(f"{flagged_count:,} record(s) are flagged by {RULESET_VERSION} for review (not declared fraud).")
         if assessment.is_blocked:
             st.button("Open data quality", type="primary", width="stretch", on_click=navigate_to, args=("Upload Data",))
         else:
-            st.button("Open portfolio", type="primary", width="stretch", on_click=navigate_to, args=("Dashboard",))
-            st.button("Review risk flags", width="stretch", on_click=navigate_to, args=("Anomaly Detection",))
+            st.button(
+                "Review risk flags", type="primary", width="stretch", on_click=navigate_to, args=("Anomaly Detection",)
+            )
+            st.button("Open investigations", width="stretch", on_click=navigate_to, args=("Investigations",))
+            st.button("Export report", width="stretch", on_click=navigate_to, args=("Report",))
+            st.button("Open portfolio", width="stretch", on_click=navigate_to, args=("Dashboard",))
 
 
 def page_upload() -> None:
@@ -759,7 +825,7 @@ def page_upload() -> None:
                     "Source column": item.source_column,
                     "Normalized field": item.normalized_column,
                     "Suggested concept": item.suggested_concept.value if item.suggested_concept else "Unmapped",
-                    "Confidence": f"{item.confidence:.0%}" if item.confidence else "—",
+                    "Confidence": f"{item.confidence:.0%}" if item.confidence else "None",
                     "Confirmation": "Required" if item.confirmation_required else "Not applicable",
                 }
                 for item in suggestions
@@ -857,11 +923,12 @@ def page_dashboard() -> None:
         return
 
     source_assessment = assess_dataset(data)
-    render_trust_ribbon(
-        source_assessment,
-        source=st.session_state.get("data_source", "Active dataset"),
-        mapping_review_required=bool(st.session_state.get("header_mappings")),
-    )
+    with st.expander("Evidence & governance details", expanded=False):
+        render_trust_ribbon(
+            source_assessment,
+            source=st.session_state.get("data_source", "Active dataset"),
+            mapping_review_required=bool(st.session_state.get("header_mappings")),
+        )
 
     with st.container(key="portfolio_filters"):
         st.markdown("**Evidence scope**")
@@ -1188,7 +1255,7 @@ def page_prediction() -> None:
         st.write(f"Features: {bundle.provenance.feature_definition}")
         st.write(f"Split: {bundle.provenance.split_strategy}")
         st.write(
-            f"Rows — train: {bundle.provenance.train_rows:,}; validation: "
+            f"Rows: train {bundle.provenance.train_rows:,}; validation: "
             f"{bundle.provenance.validation_rows:,}; holdout: {bundle.provenance.test_rows:,}."
         )
         st.write("Displayed output is not calibrated and no validated model-faithful local explanation is available.")
@@ -1422,6 +1489,7 @@ def page_anomaly() -> None:
         source=st.session_state.get("data_source", "Active dataset"),
         ruleset=RULESET_VERSION,
     )
+    st.button("Continue to Investigations", on_click=navigate_to, args=("Investigations",))
 
 
 def page_report() -> None:
@@ -1436,11 +1504,12 @@ def page_report() -> None:
         return
 
     assessment = assess_dataset(data)
-    render_trust_ribbon(
-        assessment,
-        source=st.session_state.get("data_source", "Active dataset"),
-        mapping_review_required=bool(st.session_state.get("header_mappings")),
-    )
+    with st.expander("Evidence & governance details", expanded=False):
+        render_trust_ribbon(
+            assessment,
+            source=st.session_state.get("data_source", "Active dataset"),
+            mapping_review_required=bool(st.session_state.get("header_mappings")),
+        )
     anomalies = detect_anomalies(data) if assessment.can(DatasetCapability.RISK_RULE_EVALUATION) else pd.DataFrame()
     metrics = calculate_portfolio_metrics(
         data,
@@ -1642,7 +1711,6 @@ def page_report() -> None:
         color="Status",
         title="Report evidence status",
     )
-    # The semantic table remains the authoritative representation for assistive technology and export.
     st.plotly_chart(evidence_fig, width="stretch")
     render_chart_data_table("Report evidence status", evidence_status)
     st.subheader("Inspect source evidence")

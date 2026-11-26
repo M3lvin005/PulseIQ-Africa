@@ -25,6 +25,33 @@ def test_mobile_more_discovers_business_workbench() -> None:
     assert any(item.label == "Upload de-identified business data" for item in app.get("file_uploader"))
 
 
+def test_sample_business_data_and_html_report_work_for_all_modules() -> None:
+    from pulseiq.business import (
+        DEFINITIONS,
+        BusinessModule,
+        business_report_html,
+        business_snapshot,
+        prepare_business,
+        sample_business_data,
+    )
+
+    for module in BusinessModule:
+        df = sample_business_data(module)
+        assert not df.empty
+        cols = {c: c for c in (*DEFINITIONS[module].required, *DEFINITIONS[module].optional) if c in df.columns}
+        evidence = prepare_business(df, module=module, mappings=cols, currency="NGN")
+        snap = business_snapshot(evidence)
+        html = business_report_html(snap)
+        assert DEFINITIONS[module].title in html and "<table" in html
+
+    app = AppTest.from_file(APP, default_timeout=30)
+    app.session_state["workspace_page"] = "Business Modules"
+    app.run()
+    next(b for b in app.button if b.label == "Load sample sales data").click().run()
+    assert not app.exception
+    assert any(cb.label.startswith("I confirm") for cb in app.checkbox)
+
+
 @pytest.mark.parametrize(
     ("module", "measures", "expected_label", "expected_value"),
     [

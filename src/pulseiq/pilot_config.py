@@ -66,8 +66,6 @@ class PilotSettings:
 
     def host(self) -> SavedHostConfig:
         keys = self.keys()
-        # These references explicitly record that a local pilot has no production
-        # acceptance. The production loader is never invoked or bypassed here.
         unaccepted = "local-pilot/not-production-approved"
         provider = PILOT_ISSUER + "/protocol/openid-connect"
         security = ProductionSecurityConfig(

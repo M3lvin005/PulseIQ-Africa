@@ -102,7 +102,6 @@ def create_auth_application(
         return values[0] if values else None
 
     def page(message: str, status: int, request_id: str) -> HTMLResponse:
-        # Only code-owned messages and UUID request IDs enter HTML.
         return HTMLResponse(
             '<!doctype html><html lang="en"><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'

@@ -36,8 +36,6 @@ class PostgresSavedReportRepository(PostgresRequestRepository):
         if row[3] != actor_id or row[6] != digest:
             raise SavedReportError("report_request_conflict")
         value = _decode(scope, row)
-        # Dataset identity participates in the signed command; a request key
-        # cannot be reused under another dataset in the same workspace.
         if value.command_sha256 != digest:
             raise SavedReportError("report_request_conflict")
         return value
@@ -123,9 +121,6 @@ class PostgresSavedReportRepository(PostgresRequestRepository):
                 "SELECT pg_advisory_xact_lock(hashtextextended(%s,119))",
                 (f"{scope.organization_id}:{scope.workspace_id}:{scope.dataset_id}",),
             )
-            # The dataset advisory lock is shared with activation writes. A row
-            # lock would additionally apply the steward-only UPDATE RLS policy
-            # and hide the pointer from legitimate analyst report authors.
             pointer = connection.execute(
                 """SELECT revision,activation_id::text FROM pulseiq.dataset_active_pointers
                 WHERE organization_id=%s AND workspace_id=%s AND dataset_id=%s""",

@@ -101,7 +101,6 @@ def bootstrap_storage(settings: PilotSettings) -> dict[str, Any]:
         )
     finally:
         client.close()
-    # This real-server contract probe must succeed before the web host starts.
     probe = Path("/opt/pulseiq/deploy/pilot/storage-contract-probe.py")
     if not probe.is_file():
         raise RuntimeError("The pilot storage acceptance probe is unavailable.")
@@ -165,9 +164,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             container = Path("/.dockerenv").exists() or Path("/run/.containerenv").exists()
             uvicorn.run(
                 create_pilot_application(dict(os.environ)),
-                # The private container needs network access from its TLS edge.
-                # Compose publishes only that edge on host loopback.
-                host="0.0.0.0" if container else "127.0.0.1",  # nosec B104
+                host="0.0.0.0" if container else "127.0.0.1",
                 port=8502,
                 lifespan="on",
                 access_log=False,

@@ -261,7 +261,6 @@ class PostgresIntakeOperations(PostgresRequestRepository):
             )
             if version is None:
                 raise IntakeError("intake_version_unavailable")
-            # Completion retries may arrive after the real worker has advanced.
             if version.status not in (DatasetVersionStatus.UPLOAD_PENDING, DatasetVersionStatus.UPLOADED):
                 return {"dataset_version_id": version.dataset_version_id, "status": version.status.value}
             try:
@@ -269,8 +268,6 @@ class PostgresIntakeOperations(PostgresRequestRepository):
             except DatasetUploadError as error:
                 if error.code != "upload_metadata_mismatch":
                     raise
-                # Quarantine is intentionally committed, never rolled back with
-                # the expected metadata denial raised by the domain service.
                 return {"dataset_version_id": version.dataset_version_id, "status": "quarantined"}
             return {"dataset_version_id": result.version.dataset_version_id, "status": result.version.status.value}
 

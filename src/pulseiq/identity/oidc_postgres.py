@@ -106,7 +106,6 @@ class PostgresOidcLoginRepository:
         ):
             raise ValueError("Login result does not match its authentication event.")
         with self._pool.connection() as connection, connection.transaction():
-            # Repeat exact identity mapping at commit; never trust only a prior lookup.
             if self._actor(connection, identity.issuer, identity.subject) != session.actor_id:
                 raise OidcLoginError("identity_not_provisioned")
             self._finish(connection, transaction, expected_revision)

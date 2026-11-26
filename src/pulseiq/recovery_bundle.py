@@ -145,7 +145,6 @@ def create_bundle(source: Path, destination: Path, *, key: str, capture_referenc
             ):
                 raise RecoveryError("Every export needs an explicit path and supported category.")
             name = _relative(item["path"])
-            # Casefold also prevents collisions on Windows restore targets.
             if name.casefold() in seen or name.casefold() in {"manifest.json", "capture.json"}:
                 raise RecoveryError("Duplicate or reserved export path.")
             seen.add(name.casefold())
@@ -182,7 +181,6 @@ def create_bundle(source: Path, destination: Path, *, key: str, capture_referenc
         raise RecoveryError("Recovery bundle exceeds the 64 MiB pilot limit.")
     nonce = secrets.token_bytes(12)
     encrypted = MAGIC + nonce + AESGCM(secret).encrypt(nonce, plaintext, MAGIC)
-    # The caller chooses a private destination; never silently overwrite a backup.
     with destination.open("xb") as output:
         output.write(encrypted)
     if os.name != "nt":
@@ -269,8 +267,6 @@ def verify_bundle(bundle: Path, *, key: str) -> tuple[dict[str, Any], dict[str, 
 def restore_bundle(bundle: Path, destination: Path, *, key: str) -> dict[str, object]:
     """Recover into a new private directory only; SQL/object import is separate."""
     manifest, files = verify_bundle(bundle, key=key)
-    # Validate everything before creating a destination. Existing directories are
-    # deliberately refused, including empty ones; no operational data is replaced.
     destination.mkdir(mode=0o700)
     _protect_directory(destination)
     for name, content in files.items():

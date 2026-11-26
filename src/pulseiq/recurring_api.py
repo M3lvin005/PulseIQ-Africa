@@ -152,7 +152,6 @@ def create_recurring_application(
         except (ValueError, TypeError, KeyError, TimeoutError):
             return respond({"error": {"code": "invalid_request"}}, 400)
         except Exception:
-            # No source URL, provider error or credential is returned to browsers.
             return respond({"error": {"code": "connections_unavailable"}}, 503)
 
     return Starlette(routes=[Route(_BASE, handle, methods=["GET", "POST", "OPTIONS"])])

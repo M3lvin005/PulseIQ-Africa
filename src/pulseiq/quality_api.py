@@ -182,7 +182,6 @@ def create_quality_application(
         headers = security_headers(security, csp_nonce=create_csp_nonce(), authenticated=True)
         headers.update(cors)
         headers["X-Request-ID"] = request_id
-        # Dataclass enums are string-valued; dates use a single explicit encoding.
         encoded = json.loads(
             json.dumps(
                 content,
@@ -358,7 +357,6 @@ def create_quality_application(
         except TimeoutError:
             status, code = 408, "request_timeout"
         except Exception:
-            # No exception detail is logged or returned; storage/audit failures cannot claim success.
             status, code = 503, "service_unavailable"
         return respond(
             _error(code, request_id, "Refresh access or correct the request, then retry safely."),

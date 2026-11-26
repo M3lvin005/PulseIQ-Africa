@@ -2,7 +2,7 @@
 
 PulseIQ Africa is a decision-intelligence workspace for exploring business data. Its temporary app provides portfolio analysis plus sales, inventory, operations and finance modules with interactive charts, explicit definitions, filters, comparisons and exports. A separate optional retained host supports governed uploads, investigations, team work and reproducible reports.
 
-The default is an anonymous temporary workspace: no account or database is required. Working data is processed in server session memory. Download results before leaving, or use **Clear workspace** to reset data, models, investigations and controls. Closing a tab is not an immediate secure-erasure guarantee. Optional retained/shared workspaces are a separate development track.
+The default experience is **no-login, portable-first**: open → add data → analyse → act → download → reopen later. Working data stays in session memory, and users can export a self-contained portable workspace file (`pulseiq-workspace.json`) to reopen their dataset, currency, investigations, and outcomes later without an account or database. Optional connected storage (`pulseiq.saved_cli`) remains a separate opt-in deployment.
 
 > Demonstration only. PulseIQ is not production lending infrastructure and must not be used as the sole basis for a credit or other significant decision.
 
@@ -88,21 +88,17 @@ uv run --locked python -m pulseiq.saved_cli serve
 uv run --locked python -m pulseiq.saved_worker
 ```
 
-The separate optional saved-workspace host now includes explicit saved CSV intake,
-mapping and processing status, validation/activation review, exact-version
-interactive analysis, immutable HTML report history and audited sign-out. It does
-not make temporary use require an account or transfer temporary data on sign-in.
-See the [saved-host runbook](docs/planning/saved_host_runbook.md) for configuration
-and the separate `python -m pulseiq.saved_cli check-config` / `serve` commands.
-Scanning and validation run in the [isolated worker](docs/planning/saved_worker_runbook.md).
-Live provider/infrastructure setup and browser acceptance remain open.
+The separate optional saved-workspace host (`pulseiq.saved_cli`) and isolated worker (`pulseiq.saved_worker`) require external PostgreSQL, Redis/Valkey, OIDC, S3, and ClamAV configuration.
 
-New next-phase capabilities:
+## Feature status
 
-- [Team workflows](docs/planning/team_workflows.md): search, assignments, UTC due-work filters, saved outcome cohort charts and capture comparisons across sessions.
-- [Recurring sources](docs/planning/recurring_sources.md): operator-configured read-only Sheets, PostgreSQL and HTTPS JSON feeds, durable schedules, reconciliation, failed-sync recovery and in-app alerts. A supervisor must run the one-shot refresh command; source credentials stay in protected server settings.
-- [Business modules](docs/planning/business_modules.md): independent temporary CSV/Excel analysis for sales, inventory, operations and finance; advanced charts, exact tables and scoped exports. Retained generic business activation remains a separate governed-schema extension.
-- [Release acceptance](docs/planning/release_acceptance.md): scoped, fresh evidence checks, read-only retention planning and encrypted recovery export bundles. Live recovery, approved erasure and real-user/accessibility acceptance are not inferred from source tests.
+| Capability | Status | Notes |
+|---|---|---|
+| Anonymous workspace (`app.py`: CSV/Excel intake, quality checks, portfolio metrics, plain-English verdict & summary, risk rules, investigations, model exploration, HTML/PDF reports, assistant) | **Working and verified** | Runs 100% locally in session memory with zero keys or database; verified via `tests/ui`, `scripts/smoke_check.py`, and live browser inspection. |
+| Temporary business modules (Sales, Inventory, Operations, Finance + 1-click sample data + CSV/HTML exports) | **Working and verified** | Tested in `tests/test_business.py` and `tests/ui/test_business_workbench.py`. |
+| Saved portal, intake, quality review, activation, team cases/outcomes, retained business modules (`0017`), immutable HTML/PDF/JSON reports | **Implemented, unverified live** | Tested via ASGI & mocked repositories; live deployment requires PostgreSQL, Redis, OIDC, S3, ClamAV, and container/CA setup (`deploy/pilot/README.md`). |
+| Recurring connectors (Sheets with OAuth refresh-token exchange, PostgreSQL, HTTPS JSON) | **Implemented, unverified live** | Unit/adapter tests pass; requires live provider credentials and external 1-minute supervisor scheduling. |
+| Retention deletion execution, live service backup/restore drills, assistive-technology & representative user acceptance | **Planned** | Dry-run retention planning and encrypted recovery bundles (`pulseiq.recovery_bundle`) exist; live operational/user acceptance remains open. |
 
 For local acceptance, the [isolated pilot bundle](deploy/pilot/README.md) prepares
 real PostgreSQL, Valkey, Keycloak with required OTP, persistent S3-compatible

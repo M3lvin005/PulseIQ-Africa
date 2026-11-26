@@ -195,8 +195,6 @@ def prepare_business(
     if not numeric.map(math.isfinite).all().all():
         raise ValueError("Derived measures exceed the supported numeric range; scale the source values.")
     digest = hashlib.sha256()
-    # Hash original mapped evidence, not its formula-neutralized export: '=x'
-    # and "'=x" are different observations even when their safe CSV looks alike.
     digest.update(records.to_csv(index=False).encode("utf-8"))
     digest.update(repr((module.value, sorted(mappings.items()), currency, quantity_unit, DEFINITION_VERSION)).encode())
     return BusinessEvidence(
@@ -205,7 +203,6 @@ def prepare_business(
 
 
 def _measure_columns(records: pd.DataFrame) -> list[str]:
-    # Unit cost is a rate: summing it across items would invent a business metric.
     return [
         column
         for column in records.select_dtypes(include="number").columns
@@ -232,8 +229,6 @@ def business_snapshot(
     selected_categories = tuple(sorted(records["category"].unique())) if categories is None else categories
     records = records[records["month"].isin(selected_months)].copy()
     if evidence.module is BusinessModule.INVENTORY and not records.empty:
-        # Choose snapshot dates before category filters; missing categories must
-        # not resurrect balances from older snapshots.
         latest_date = records["date"].max()
         latest_monthly_dates = records.groupby("month")["date"].transform("max")
         monthly_records = records[records["date"].eq(latest_monthly_dates)].copy()
@@ -244,7 +239,6 @@ def business_snapshot(
     if records.empty:
         raise ValueError("No observations match these filters. Widen the period or category selection.")
     if evidence.module is BusinessModule.INVENTORY:
-        # Latest complete selected snapshot per month, not the sum of repeated balances.
         monthly = _aggregate(monthly_records, ["month"])
     else:
         monthly = _aggregate(records, ["month"])
@@ -269,7 +263,6 @@ def business_snapshot(
         metrics.setdefault("stock_value", None)
     if any(value is not None and not math.isfinite(value) for value in metrics.values()):
         raise ValueError("Derived ratios exceed the supported numeric range; scale the source values.")
-    # Keep empty calendar months as explicit gaps, never synthetic activity.
     calendar = pd.period_range(monthly["month"].min(), monthly["month"].max(), freq="M").astype(str)
     monthly = monthly.set_index("month").reindex(calendar).rename_axis("month").reset_index()
     return BusinessSnapshot(
@@ -317,3 +310,156 @@ def business_export(snapshot: BusinessSnapshot, *, kind: str = "evidence") -> by
     frame["selected_months"] = ",".join(snapshot.selected_months)
     frame["selected_categories"] = ",".join(snapshot.selected_categories)
     return safe_csv_bytes(frame, privacy_policy=DEMO_PRIVACY_POLICY)
+
+
+def sample_business_data(module: BusinessModule) -> pd.DataFrame:
+    """Return deterministic, de-identified sample observations for one business module."""
+
+    if module is BusinessModule.SALES:
+        return pd.DataFrame(
+            [
+                {"date": "2026-06-15", "category": "Retail", "revenue": 420000, "cost": 265000, "units": 140},
+                {"date": "2026-06-20", "category": "Wholesale", "revenue": 610000, "cost": 430000, "units": 95},
+                {"date": "2026-07-14", "category": "Retail", "revenue": 455000, "cost": 280000, "units": 152},
+                {"date": "2026-07-22", "category": "Wholesale", "revenue": 640000, "cost": 445000, "units": 100},
+                {"date": "2026-08-10", "category": "Retail", "revenue": 490000, "cost": 298000, "units": 165},
+                {"date": "2026-08-19", "category": "Online", "revenue": 310000, "cost": 185000, "units": 110},
+                {"date": "2026-09-12", "category": "Retail", "revenue": 360000, "cost": 235000, "units": 120},
+                {"date": "2026-09-21", "category": "Wholesale", "revenue": 520000, "cost": 380000, "units": 82},
+                {"date": "2026-10-15", "category": "Retail", "revenue": 410000, "cost": 252000, "units": 135},
+                {"date": "2026-10-25", "category": "Online", "revenue": 345000, "cost": 202000, "units": 124},
+            ]
+        )
+    if module is BusinessModule.INVENTORY:
+        return pd.DataFrame(
+            [
+                {
+                    "date": "2026-09-30",
+                    "category": "Staples",
+                    "item": "SKU-101",
+                    "location": "Lagos-Hub",
+                    "on_hand": 120,
+                    "reorder_point": 80,
+                    "unit_cost": 1800,
+                },
+                {
+                    "date": "2026-09-30",
+                    "category": "Beverages",
+                    "item": "SKU-204",
+                    "location": "Abuja-Hub",
+                    "on_hand": 45,
+                    "reorder_point": 60,
+                    "unit_cost": 1200,
+                },
+                {
+                    "date": "2026-10-31",
+                    "category": "Staples",
+                    "item": "SKU-101",
+                    "location": "Lagos-Hub",
+                    "on_hand": 95,
+                    "reorder_point": 80,
+                    "unit_cost": 1850,
+                },
+                {
+                    "date": "2026-10-31",
+                    "category": "Beverages",
+                    "item": "SKU-204",
+                    "location": "Abuja-Hub",
+                    "on_hand": 30,
+                    "reorder_point": 60,
+                    "unit_cost": 1250,
+                },
+                {
+                    "date": "2026-10-31",
+                    "category": "Packaging",
+                    "item": "SKU-309",
+                    "location": "Kano-Hub",
+                    "on_hand": 210,
+                    "reorder_point": 150,
+                    "unit_cost": 420,
+                },
+            ]
+        )
+    if module is BusinessModule.OPERATIONS:
+        return pd.DataFrame(
+            [
+                {
+                    "date": "2026-07-15",
+                    "category": "Fulfillment",
+                    "planned": 500,
+                    "completed": 470,
+                    "duration_hours": 160,
+                },
+                {"date": "2026-07-15", "category": "Support", "planned": 300, "completed": 285, "duration_hours": 110},
+                {
+                    "date": "2026-08-15",
+                    "category": "Fulfillment",
+                    "planned": 520,
+                    "completed": 495,
+                    "duration_hours": 168,
+                },
+                {"date": "2026-08-15", "category": "Support", "planned": 320, "completed": 290, "duration_hours": 120},
+                {
+                    "date": "2026-09-15",
+                    "category": "Fulfillment",
+                    "planned": 550,
+                    "completed": 480,
+                    "duration_hours": 175,
+                },
+                {"date": "2026-09-15", "category": "Support", "planned": 340, "completed": 325, "duration_hours": 124},
+            ]
+        )
+    return pd.DataFrame(
+        [
+            {"date": "2026-07-10", "category": "Collections", "inflow": 950000, "outflow": 120000},
+            {"date": "2026-07-24", "category": "Operations", "inflow": 180000, "outflow": 540000},
+            {"date": "2026-08-12", "category": "Collections", "inflow": 1080000, "outflow": 140000},
+            {"date": "2026-08-26", "category": "Operations", "inflow": 210000, "outflow": 610000},
+            {"date": "2026-09-14", "category": "Collections", "inflow": 890000, "outflow": 150000},
+            {"date": "2026-09-28", "category": "Operations", "inflow": 195000, "outflow": 660000},
+        ]
+    )
+
+
+def business_report_html(snapshot: BusinessSnapshot) -> str:
+    """Build a standalone, accessible HTML report for a business module snapshot."""
+
+    from html import escape
+
+    definition = DEFINITIONS[snapshot.evidence.module]
+    metric_rows = "".join(
+        f"<tr><th scope='row'>{escape(key.replace('_', ' ').title())}</th>"
+        f"<td>{escape('Unavailable' if value is None else f'{value:,.2f}')}</td></tr>"
+        for key, value in snapshot.metrics.items()
+    )
+    month_headers = "".join(f"<th scope='col'>{escape(str(col))}</th>" for col in snapshot.monthly.columns)
+
+    def _fmt_cell(val: object) -> str:
+        if pd.isna(val):  # type: ignore[call-overload]
+            return "Unavailable"
+        return str(round(val, 2) if isinstance(val, float) else val)
+
+    month_rows = "".join(
+        "<tr>" + "".join(f"<td>{escape(_fmt_cell(val))}</td>" for val in row) + "</tr>"
+        for row in snapshot.monthly.itertuples(index=False, name=None)
+    )
+    return (
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        f"<title>{escape(definition.title)} report · PulseIQ Africa</title>"
+        "<style>body{font-family:system-ui,sans-serif;max-width:56rem;margin:2rem auto;padding:0 1rem;color:#1b2b28}"
+        "table{border-collapse:collapse;width:100%;margin:1rem 0}th,td{border:1px solid #d5e2de;padding:.5rem .7rem;"
+        "text-align:left}thead th{background:#eaf5f1}</style></head><body><main>"
+        f"<h1>PulseIQ {escape(definition.title)} Report</h1>"
+        f"<p>{escape(definition.description)}</p>"
+        f"<p><strong>Source:</strong> {escape(snapshot.evidence.source_reference)} · "
+        f"<strong>Currency:</strong> {escape(snapshot.evidence.currency or 'Unconfirmed')} · "
+        f"<strong>Unit:</strong> {escape(snapshot.evidence.quantity_unit)} · "
+        f"<strong>Definition:</strong> {escape(DEFINITION_VERSION)}</p>"
+        "<h2>Summary metrics</h2><table><tbody>"
+        + metric_rows
+        + "</tbody></table>"
+        + f"<h2>Monthly observations</h2><table><thead><tr>{month_headers}</tr></thead>"
+        + f"<tbody>{month_rows}</tbody></table>"
+        + "</main></body></html>"
+    )

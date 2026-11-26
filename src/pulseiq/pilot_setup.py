@@ -123,8 +123,6 @@ def prepare_pilot(root: Path) -> Path:
     if not template.is_file() or len(migrations) < 15 or not (root / "pyproject.toml").is_file():
         raise ValueError("Select the PulseIQ repository with its reviewed migrations and pilot template.")
     directory = root / ".pulseiq-pilot"
-    # Never silently rotate secrets while persistent identity/database volumes
-    # still reference the original credentials. Partial preparations also stop.
     directory.mkdir(mode=0o700, exist_ok=False)
     _protect_directory(directory)
 

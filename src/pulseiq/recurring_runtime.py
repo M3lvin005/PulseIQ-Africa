@@ -103,8 +103,6 @@ def main(argv: list[str] | None = None) -> int:
             definitions = tuple(value for value in definitions if value.connection_id == arguments.connection)
             if not definitions:
                 raise ConnectionError("connection_not_found")
-        # Connection settings must be a secure app-role DSN; the role itself is
-        # checked before scoped work. These settings are never command arguments.
         dsn = os.environ["PULSEIQ_RECURRING_DATABASE_DSN"]
         settings = conninfo_to_dict(dsn)
         if settings.get("sslmode") != "verify-full" or not settings.get("sslrootcert"):

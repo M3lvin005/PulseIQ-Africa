@@ -202,9 +202,6 @@ class SavedAnalysisService:
             self._sources.confirm(actor, scope, active, capability=capability, permission=permission)
             return snapshot
         currency, monetary_reason, monetary_semantics = _monetary_context(loaded)
-        # The calculator only receives an empty currency column if a confirmed
-        # currency interpretation is unavailable. It cannot infer one from a
-        # partial set of rows and accidentally turn an incomplete source into a total.
         calculation_frame = frame.copy(deep=True)
         if monetary_reason and "currency" in calculation_frame:
             calculation_frame["currency"] = pd.Series(pd.NA, index=frame.index, dtype="string")

@@ -352,8 +352,6 @@ class OidcLoginService:
             self._fail(transaction, now=now, request_id=request_id, reason_code=exc.code)
             raise OidcLoginError() from exc
 
-        # Provider exchange may take time. Re-evaluate validity at completion,
-        # rather than issuing a session using the pre-exchange clock snapshot.
         now = self._clock()
         _require_aware(now, "Current time")
         if now >= transaction.expires_at:

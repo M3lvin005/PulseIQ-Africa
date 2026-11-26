@@ -93,8 +93,6 @@ class ActivateDataset:
 
     @property
     def command_sha256(self) -> str:
-        # Session IDs are deliberately excluded: the same verified actor may retry
-        # a lost response after signing in again. Role/access are checked anew.
         return _hash(
             {
                 "command_version": "activate-dataset/1",

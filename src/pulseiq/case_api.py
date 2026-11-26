@@ -287,7 +287,6 @@ def create_case_application(
                             disposition,
                         ),
                     )
-                # The returned revision is the original committed response on replay.
                 return respond({"case_id": case.case_id, "revision": case.current.revision}, 200, request_id, cors)
             if selection == "review" or resource == "review":
                 from .case_review import case_review_html

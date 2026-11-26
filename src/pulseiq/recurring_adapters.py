@@ -38,7 +38,6 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
         self._address = address
 
     def connect(self) -> None:
-        # Resolve once, validate every result, then connect exactly that address.
         raw = socket.create_connection((self._address, 443), self.timeout)
         try:
             self.sock = self._tls_context.wrap_socket(raw, server_hostname=self.host)
@@ -192,7 +191,6 @@ def fetch_source(definition: SourceDefinition, secrets: Mapping[str, str]) -> So
         values = result["values"]
         if not all(isinstance(row, list) for row in values):
             raise ConnectionError("source_shape_changed")
-        # Sheets omits trailing empty cells; pad them without hiding extra columns.
         width = len(values[0])
         rows = [row + [None] * (width - len(row)) for row in values[1:]]
         return snapshot(values[0], rows, definition.key_columns)
@@ -205,8 +203,6 @@ def fetch_source(definition: SourceDefinition, secrets: Mapping[str, str]) -> So
             raise ConnectionError("source_shape_changed")
         return snapshot(columns, [[row[c] for c in columns] for row in result], definition.key_columns)
     try:
-        # Both host and pinned hostaddr are mandatory; TLS verifies the named host.
-        # No DSN/options/query text from users, no libpq ambient service settings.
         with psycopg.connect(
             host=str(options["host"]),
             hostaddr=str(options["hostaddr"]),
@@ -224,8 +220,6 @@ def fetch_source(definition: SourceDefinition, secrets: Mapping[str, str]) -> So
             with connection.cursor(name="pulseiq_bounded_snapshot") as cursor:
                 columns = tuple(options["columns"])
                 cursor.itersize = 1
-                # Guard values in PostgreSQL before they cross the wire. LIMIT
-                # alone cannot bound a single enormous text/bytea/provider cell.
                 expressions = [
                     sql.SQL("CASE WHEN octet_length({}::text)<=32768 THEN {}::text ELSE NULL END").format(
                         sql.Identifier(c), sql.Identifier(c)

@@ -301,7 +301,7 @@ def render_investigations(data: pd.DataFrame | None) -> None:
                         "Responsible person": event.owner or "Unassigned",
                         "Due": str(event.due_date or "Not set"),
                         "Reason": event.reason,
-                        "Disposition": event.disposition.value if event.disposition else "—",
+                        "Disposition": event.disposition.value if event.disposition else "None",
                     }
                     for event in item.history
                 ]

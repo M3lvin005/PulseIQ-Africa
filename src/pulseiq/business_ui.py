@@ -16,9 +16,11 @@ from .business import (
     BusinessModule,
     BusinessSnapshot,
     business_export,
+    business_report_html,
     business_snapshot,
     compare_business_months,
     prepare_business,
+    sample_business_data,
 )
 from .ingestion import UploadRejected, ingest_csv, ingest_xlsx, workbook_sheet_names
 from .ui import render_chart_data_table, render_semantic_table
@@ -265,29 +267,43 @@ def render_business_modules(active_data: pd.DataFrame | None = None) -> None:
             upload = st.file_uploader(
                 "Upload de-identified business data", type=["csv", "xlsx"], key="business_upload", max_upload_size=10
             )
+            if st.button(f"Load sample {definition.title.lower()} data", key=f"business_sample_btn_{module.value}"):
+                st.session_state[f"business_sample_{module.value}"] = sample_business_data(module)
+                if module in {BusinessModule.SALES, BusinessModule.INVENTORY, BusinessModule.FINANCE}:
+                    st.session_state[f"business_currency_{module.value}"] = "NGN"
         with req_col:
             required_list = ", ".join(definition.required)
             st.markdown(
                 f'<div class="pulse-card"><strong>Required columns</strong><span>{required_list}</span></div>',
                 unsafe_allow_html=True,
             )
-        if upload is None:
+        sample_df = st.session_state.get(f"business_sample_{module.value}")
+        if upload is None and sample_df is None:
             st.info(
-                "Upload a CSV or values-only Excel file for this module. Portfolio-specific fields are not required."
+                "Upload a CSV or values-only Excel file for this module, or load the sample data above. "
+                "Portfolio-specific fields are not required."
             )
             return
-        payload = upload.getvalue()
-        try:
-            if upload.name.lower().endswith(".xlsx"):
-                sheets = workbook_sheet_names(payload, filename=upload.name)
-                sheet = st.selectbox("Business worksheet", sheets, key="business_sheet")
-                dataframe = ingest_xlsx(payload, filename=upload.name, worksheet=sheet).dataframe
-            else:
-                dataframe = ingest_csv(payload, filename=upload.name, preserve_lexical_values=True).dataframe
-        except UploadRejected as error:
-            st.error(error.user_message)
-            st.info(error.recovery)
-            return
+        if upload is not None:
+            payload = upload.getvalue()
+            try:
+                if upload.name.lower().endswith(".xlsx"):
+                    sheets = workbook_sheet_names(payload, filename=upload.name)
+                    sheet = st.selectbox("Business worksheet", sheets, key="business_sheet")
+                    dataframe = ingest_xlsx(payload, filename=upload.name, worksheet=sheet).dataframe
+                else:
+                    dataframe = ingest_csv(payload, filename=upload.name, preserve_lexical_values=True).dataframe
+                st.session_state[f"business_last_valid_{module.value}"] = dataframe
+            except UploadRejected as error:
+                st.error(error.user_message)
+                st.info(error.recovery)
+                previous = st.session_state.get(f"business_last_valid_{module.value}")
+                if previous is None:
+                    return
+                st.warning("Preserving your previous valid dataset.")
+                dataframe = previous
+        else:
+            dataframe = sample_df
     if dataframe is None or dataframe.empty:
         st.info("The current workspace has no data. Use Module upload or load a workspace dataset first.")
         return
@@ -366,7 +382,8 @@ def render_business_modules(active_data: pd.DataFrame | None = None) -> None:
     _show_metrics(snapshot)
     _charts(snapshot, token=evidence.source_reference[:16])
     st.subheader("Download reproducible evidence")
-    for column, kind in zip(st.columns(3), ("evidence", "monthly", "categories"), strict=True):
+    cols = st.columns(4)
+    for column, kind in zip(cols[:3], ("evidence", "monthly", "categories"), strict=True):
         column.download_button(
             f"Download {kind} CSV",
             business_export(snapshot, kind=kind),
@@ -375,6 +392,14 @@ def render_business_modules(active_data: pd.DataFrame | None = None) -> None:
             key=f"business_export_{kind}",
             width="stretch",
         )
+    cols[3].download_button(
+        "Download HTML report",
+        business_report_html(snapshot).encode("utf-8"),
+        file_name=f"pulseiq-{module.value}-report.html",
+        mime="text/html",
+        key=f"business_export_html_{module.value}",
+        width="stretch",
+    )
     with st.expander("Definitions and source provenance"):
         st.write(f"Definition: {DEFINITION_VERSION}; source: {evidence.source_reference}")
         st.write(

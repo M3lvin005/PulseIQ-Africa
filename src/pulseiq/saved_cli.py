@@ -29,8 +29,6 @@ def main(arguments: Sequence[str] | None = None) -> int:
 
     from .saved_host import create_saved_application
 
-    # HTTPS terminates at an explicitly configured local reverse proxy. Never
-    # trust forwarded addresses by default or log callback codes/query strings.
     uvicorn.run(
         create_saved_application(config),
         host="127.0.0.1",

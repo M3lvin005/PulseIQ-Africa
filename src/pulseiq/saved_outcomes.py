@@ -222,8 +222,6 @@ class SavedOutcomeService:
                 raise OutcomeError("invalid_outcome_history")
             return previous
         case = self._cases.get(command.actor, command.scope, command.case_id)
-        # Observation authors participate in the investigation. Require an
-        # existing action which already excludes them from independent resolution.
         if not any(
             event.actor_id == command.actor.actor_id
             and event.action in (CaseAction.NOTE, CaseAction.START, CaseAction.REOPEN)

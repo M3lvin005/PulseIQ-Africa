@@ -183,8 +183,6 @@ class Rs256OidcTokenVerifier:
             public = jwt.PyJWK.from_dict(key, algorithm="RS256")
             if not isinstance(public.key, rsa.RSAPublicKey) or not 2048 <= public.key.key_size <= 8192:
                 raise ValueError("Unsupported RSA key size.")
-            # Signature/issuer/audience checks are library-owned. Strict NumericDate
-            # checks below use the injected clock rather than the process wall clock.
             claims = jwt.decode(
                 token,
                 public,

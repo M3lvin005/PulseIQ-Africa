@@ -77,7 +77,6 @@ def evaluate_activation(
     acknowledged: list[int] = []
     relevant = {DatasetCapability.QUALITY_REVIEW, *selected}
     for ordinal, issue in enumerate(run.assessment.issues, start=1):
-        # Missing capability scope cannot safely be treated as unrelated evidence.
         if issue.affected_capabilities and relevant.isdisjoint(issue.affected_capabilities):
             continue
         if issue.severity is IssueSeverity.BLOCK:

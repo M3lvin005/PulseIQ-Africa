@@ -429,8 +429,6 @@ def create_saved_report_application(
             )
             if native and fields and command_key and csrf:
                 if recovery_actor is not None and recovery_actor.actor_id == original_actor:
-                    # An object read may cross session expiry. Keep the original
-                    # intent even when a fresh CSRF credential cannot be issued.
                     with suppress(BrowserAuthenticationError, ValueError):
                         csrf = sessions.issue(recovery_actor, now=clock()).csrf_token
                 content += _form(base, fields, csrf, command_key, original_actor)

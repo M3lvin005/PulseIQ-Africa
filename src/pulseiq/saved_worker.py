@@ -217,8 +217,6 @@ def open_saved_worker(
 def candidate_jobs(pool: Pool, *, at: datetime, limit: int = 1) -> tuple[str, ...]:
     if type(limit) is not int or not 1 <= limit <= 10 or at.tzinfo is None:
         raise ValueError("Select a bounded worker batch with an aware clock.")
-    # This transaction ends before object/scanner I/O. The existing runner claims
-    # each UUID with a token; competing pollers may safely see not_claimed.
     with pool.connection() as connection:
         rows = connection.execute(
             """SELECT job_id::text FROM pulseiq.import_jobs

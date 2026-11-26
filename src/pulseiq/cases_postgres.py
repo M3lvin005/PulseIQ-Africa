@@ -212,8 +212,6 @@ class PostgresCaseRepository(PostgresRequestRepository):
                 "SELECT pg_advisory_xact_lock(hashtextextended(%s,116))",
                 (f"{case.scope.organization_id}:{case.scope.workspace_id}:{event.request_id}",),
             )
-            # Lock authoritative rows, so an already committed revocation/role
-            # change wins and a concurrent change serializes with this commit.
             session = connection.execute(
                 """SELECT 1 FROM pulseiq.sessions WHERE session_id=%s AND actor_id=%s AND status='active'
                    AND authenticated_at<=clock_timestamp() AND expires_at>clock_timestamp()

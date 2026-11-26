@@ -139,8 +139,6 @@ class ValidatedAnalysisReader:
             if not hmac.compare_digest(hashlib.sha256(payload).hexdigest(), context.artifact_sha256):
                 raise ActiveAnalysisError("analysis_checksum_mismatch")
             physical = read_normalized_frame(payload, context)
-            # Confirmation assigns business semantics; it is not permission to
-            # expose contact/account identifiers under an innocuous governed name.
             if assess_tabular_privacy(physical).restricted:
                 raise ActiveAnalysisError("analysis_privacy_restricted")
             frame = replay_confirmed_mapping(physical, context.mapping)

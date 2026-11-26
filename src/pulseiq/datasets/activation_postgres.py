@@ -89,7 +89,6 @@ class _ActivationTransaction:
         ).fetchone()
         if (
             session is None
-            # Signed browser credentials encode whole Unix seconds.
             or int(session[0].timestamp()) != int(actor.authenticated_at.timestamp())
             or int(session[1].timestamp()) != int(actor.expires_at.timestamp())
             or member is None

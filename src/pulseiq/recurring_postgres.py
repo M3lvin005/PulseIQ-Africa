@@ -118,8 +118,6 @@ class PostgresRecurringRepository(PostgresRequestRepository):
             f"quarantine/{definition.organization_id}/{definition.workspace_id}/"
             f"{definition.dataset_id}/{version}/original.csv"
         )
-        # The network write is outside the transaction. A crash may leave a quarantine
-        # object for expiry cleanup, but cannot publish a version or activate data.
         if changed:
             storage.write(key, snapshot)
         with self._transaction() as connection:

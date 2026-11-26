@@ -147,7 +147,7 @@ def saved_analysis_html(
         warnings = (
             "<ol>"
             + "".join(
-                f"<li><strong>Issue {item.issue_ordinal}: {escape(item.rule_id)}</strong> — {escape(item.message)} "
+                f"<li><strong>Issue {item.issue_ordinal}: {escape(item.rule_id)}</strong>: {escape(item.message)} "
                 f"{escape(item.recovery)} "
                 f"({'Acknowledged' if item.acknowledged_at_evaluation else 'Not acknowledged'} "
                 "at source evaluation).</li>"
@@ -174,8 +174,6 @@ def saved_analysis_html(
             + (_ASSETS / "analysis/review.js").read_text(encoding="utf-8")
             + "</script>"
         )
-    # Standalone downloads retain exact tables and lineage without a dependency
-    # on a running service, remote scripts, local credentials or client storage.
     if report:
         trend = trend.replace(
             '<div id="monthly-chart" class="chart"></div>',

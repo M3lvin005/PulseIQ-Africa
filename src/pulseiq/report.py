@@ -435,7 +435,7 @@ def build_saved_analysis_pdf(
             ack = "Acknowledged" if item.get("acknowledged_at_evaluation") else "Not acknowledged"
             story.append(
                 _p(
-                    f"Issue {item.get('issue_ordinal')}: {item.get('rule_id')} — {item.get('message')} "
+                    f"Issue {item.get('issue_ordinal')}: {item.get('rule_id')}: {item.get('message')} "
                     f"{item.get('recovery')} ({ack} at source evaluation).",
                     small,
                 )
